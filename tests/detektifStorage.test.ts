@@ -1,0 +1,434 @@
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import type { ExecFileRunner } from '../electron/main/jembatanWindows';
+import type { EnvPaths } from '../electron/main/penjagaKeamananPath';
+import {
+  BATAS_INSTALLER_BESAR_BYTE,
+  bukaItemDiExplorer,
+  daftarDriveLokal,
+  pindahItemKeRecycleBin,
+  pindaiBiangKerokUmum,
+  pindaiPohonStorage,
+} from '../electron/main/detektifStorage';
+
+const daftarTempDir: string[] = [];
+
+function buatTempDirUji(awalan: string): string {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), awalan));
+  daftarTempDir.push(dir);
+  return dir;
+}
+
+function tulisFile(filePath: string, isi: string | Buffer): number {
+  fs.mkdirSync(path.dirname(filePath), { recursive: true });
+  const buffer = typeof isi === 'string' ? Buffer.from(isi, 'utf8') : isi;
+  fs.writeFileSync(filePath, buffer);
+  return buffer.byteLength;
+}
+
+async function buatFileUkuranCepat(filePath: string, ukuranByte: number): Promise<void> {
+  await fs.promises.mkdir(path.dirname(filePath), { recursive: true });
+  await fs.promises.writeFile(filePath, '');
+  await fs.promises.truncate(filePath, ukuranByte);
+}
+
+function buatEnvFixture(rootDir: string): EnvPaths {
+  const userProfile = path.join(rootDir, 'Users', 'Rafly');
+  const localAppData = path.join(userProfile, 'AppData', 'Local');
+  const appData = path.join(userProfile, 'AppData', 'Roaming');
+  const tempDir = path.join(localAppData, 'Temp');
+  const windowsDir = path.join(rootDir, 'Windows');
+  const programData = path.join(rootDir, 'ProgramData');
+
+  return {
+    userProfile,
+    localAppData,
+    appData,
+    tempDir,
+    windowsDir,
+    programData,
+    systemDrive: rootDir,
+  };
+}
+
+afterEach(() => {
+  while (daftarTempDir.length > 0) {
+    const dir = daftarTempDir.pop();
+    if (dir) {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  }
+});
+
+describe('detektifStorage', () => {
+  it('memindai pohon storage dengan akurat, mengurutkan anak descending, dan mengabaikan NTFS junction tanpa double-counting', async () => {
+    const rootDir = buatTempDirUji('cleandows-pohon-');
+    const folderBesar = path.join(rootDir, 'Besar');
+    const folderKecil = path.join(rootDir, 'Kecil');
+    const folderDalam = path.join(folderBesar, 'Dalam');
+    const targetLuar = path.join(rootDir, 'TargetAsli');
+
+    const byteFileA = tulisFile(path.join(folderBesar, 'video.bin'), Buffer.alloc(1200, 1));
+    const byteFileB = tulisFile(path.join(folderDalam, 'aset.pak'), Buffer.alloc(800, 2));
+    const byteFileC = tulisFile(path.join(folderKecil, 'catatan.txt'), Buffer.alloc(150, 3));
+    const byteTargetLuar = tulisFile(path.join(targetLuar, 'duplikat.dat'), Buffer.alloc(5000, 4));
+    const byteRootFile = tulisFile(path.join(rootDir, 'root.log'), Buffer.alloc(300, 5));
+
+    // Buat junction di dalam folderKecil menuju targetLuar untuk memastikan tidak dihitung dua kali
+    const junctionPath = path.join(folderKecil, 'tautan-ke-luar');
+    fs.symlinkSync(targetLuar, junctionPath, 'junction');
+
+    const daftarProgress: number[] = [];
+    const hasil = await pindaiPohonStorage({
+      rootPath: rootDir,
+      concurrency: 4,
+      onProgress: (p) => {
+        if (typeof p.terhitungByte === 'number') {
+          daftarProgress.push(p.terhitungByte);
+        }
+      },
+    });
+
+    const totalSeharusnya = byteFileA + byteFileB + byteFileC + byteTargetLuar + byteRootFile;
+    expect(hasil.apakahFolder).toBe(true);
+    expect(hasil.aksesDitolak).toBe(false);
+    expect(hasil.bolehPindahRecycleBin).toBe(false);
+    expect(hasil.ukuranByte).toBe(totalSeharusnya);
+
+    expect(hasil.anak).toBeDefined();
+    const namaAnakRoot = hasil.anak!.map((item) => item.nama);
+    expect(namaAnakRoot).toEqual(['TargetAsli', 'Besar', 'root.log', 'Kecil']);
+
+    const nodeBesar = hasil.anak!.find((item) => item.nama === 'Besar');
+    expect(nodeBesar?.ukuranByte).toBe(byteFileA + byteFileB);
+    expect(nodeBesar?.bolehPindahRecycleBin).toBe(false);
+    expect(nodeBesar?.anak?.map((item) => item.nama)).toEqual(['video.bin', 'Dalam']);
+
+    const nodeKecil = hasil.anak!.find((item) => item.nama === 'Kecil');
+    expect(nodeKecil?.ukuranByte).toBe(byteFileC);
+    expect(nodeKecil?.anak?.some((item) => item.nama === 'tautan-ke-luar')).toBe(false);
+    expect(daftarProgress.length).toBeGreaterThanOrEqual(1);
+    expect(daftarProgress[daftarProgress.length - 1]).toBe(totalSeharusnya);
+  });
+
+  it('menandai folder yang melempar EACCES atau EPERM dengan aksesDitolak true dan ukuranByte 0', async () => {
+    const rootDir = buatTempDirUji('cleandows-eacces-');
+    const folderTerkunciA = path.join(rootDir, 'System Volume Information');
+    const folderTerkunciB = path.join(rootDir, 'ProtectedFolder');
+    const folderNormal = path.join(rootDir, 'Normal');
+
+    fs.mkdirSync(folderTerkunciA, { recursive: true });
+    fs.mkdirSync(folderTerkunciB, { recursive: true });
+    const byteNormal = tulisFile(path.join(folderNormal, 'aman.bin'), Buffer.alloc(640, 7));
+
+    const opendirMock: typeof fs.promises.opendir = async (dirPath, options) => {
+      const target = String(dirPath);
+      if (path.resolve(target) === path.resolve(folderTerkunciA)) {
+        throw Object.assign(new Error('akses ditolak'), { code: 'EACCES' });
+      }
+      if (path.resolve(target) === path.resolve(folderTerkunciB)) {
+        throw Object.assign(new Error('izin ditolak'), { code: 'EPERM' });
+      }
+      return fs.promises.opendir(dirPath, options);
+    };
+
+    const hasil = await pindaiPohonStorage({
+      rootPath: rootDir,
+      readdirImpl: opendirMock,
+    });
+
+    expect(hasil.ukuranByte).toBe(byteNormal);
+    const nodeA = hasil.anak?.find((item) => item.nama === 'System Volume Information');
+    const nodeB = hasil.anak?.find((item) => item.nama === 'ProtectedFolder');
+    const nodeNormal = hasil.anak?.find((item) => item.nama === 'Normal');
+
+    expect(nodeA).toMatchObject({
+      apakahFolder: true,
+      aksesDitolak: true,
+      ukuranByte: 0,
+      bolehPindahRecycleBin: false,
+    });
+    expect(nodeB).toMatchObject({
+      apakahFolder: true,
+      aksesDitolak: true,
+      ukuranByte: 0,
+      bolehPindahRecycleBin: false,
+    });
+    expect(nodeNormal?.aksesDitolak).toBe(false);
+    expect(nodeNormal?.ukuranByte).toBe(byteNormal);
+  });
+
+  it('menandai bolehPindahRecycleBin false untuk folder serta file area sistem Windows dan true untuk file aman', async () => {
+    const rootDir = buatTempDirUji('cleandows-guard-tree-');
+    tulisFile(path.join(rootDir, 'Windows', 'notepad.exe'), 'win');
+    tulisFile(path.join(rootDir, 'Program Files', 'App', 'app.dll'), 'pf');
+    tulisFile(path.join(rootDir, 'ProgramData', 'Vendor', 'cache.db'), 'pd');
+    tulisFile(path.join(rootDir, 'hiberfil.sys'), 'hiber');
+    tulisFile(path.join(rootDir, 'FolderKerja', 'arsip.zip'), 'aman');
+
+    const hasil = await pindaiPohonStorage({ rootPath: rootDir });
+
+    const cariNode = (induk: typeof hasil, namaBagian: string): typeof hasil | undefined => {
+      if (induk.nama === namaBagian) {
+        return induk;
+      }
+      for (const anak of induk.anak ?? []) {
+        const ketemu = cariNode(anak, namaBagian);
+        if (ketemu) {
+          return ketemu;
+        }
+      }
+      return undefined;
+    };
+
+    expect(cariNode(hasil, 'notepad.exe')?.bolehPindahRecycleBin).toBe(false);
+    expect(cariNode(hasil, 'app.dll')?.bolehPindahRecycleBin).toBe(false);
+    expect(cariNode(hasil, 'cache.db')?.bolehPindahRecycleBin).toBe(false);
+    expect(cariNode(hasil, 'hiberfil.sys')?.bolehPindahRecycleBin).toBe(false);
+    expect(cariNode(hasil, 'FolderKerja')?.bolehPindahRecycleBin).toBe(false);
+    expect(cariNode(hasil, 'arsip.zip')?.bolehPindahRecycleBin).toBe(true);
+  });
+
+  it('pindaiBiangKerokUmum mendeteksi file sistem baca-saja, top 5 AppData, dan installer Downloads > 50 MB', async () => {
+    const rootDir = buatTempDirUji('cleandows-biang-kerok-');
+    const envPaths = buatEnvFixture(rootDir);
+
+    const byteHiber = tulisFile(path.join(rootDir, 'hiberfil.sys'), Buffer.alloc(1024, 1));
+    const bytePage = tulisFile(path.join(rootDir, 'pagefile.sys'), Buffer.alloc(2048, 2));
+    const byteSwap = tulisFile(path.join(rootDir, 'swapfile.sys'), Buffer.alloc(512, 3));
+    const byteWinsxs =
+      tulisFile(path.join(rootDir, 'Windows', 'WinSxS', 'comp1.dll'), Buffer.alloc(1500, 4)) +
+      tulisFile(path.join(rootDir, 'Windows', 'WinSxS', 'sub', 'comp2.dll'), Buffer.alloc(500, 5));
+
+    // Buat 4 subfolder di LocalAppData dan 3 subfolder di AppData Roaming
+    tulisFile(path.join(envPaths.localAppData, 'LocalSatu', 'a.bin'), Buffer.alloc(900));
+    tulisFile(path.join(envPaths.localAppData, 'LocalDua', 'b.bin'), Buffer.alloc(500));
+    tulisFile(path.join(envPaths.localAppData, 'LocalTiga', 'c.bin'), Buffer.alloc(300));
+    tulisFile(path.join(envPaths.localAppData, 'LocalKecil', 'd.bin'), Buffer.alloc(50));
+    tulisFile(path.join(envPaths.appData, 'RoamingSatu', 'e.bin'), Buffer.alloc(1100));
+    tulisFile(path.join(envPaths.appData, 'RoamingDua', 'f.bin'), Buffer.alloc(700));
+    tulisFile(path.join(envPaths.appData, 'RoamingKecil', 'g.bin'), Buffer.alloc(100));
+
+    const downloadsDir = path.join(envPaths.userProfile, 'Downloads');
+    const ukuranIso = 60 * 1024 * 1024;
+    const ukuranExe = 55 * 1024 * 1024;
+    const ukuranZip = BATAS_INSTALLER_BESAR_BYTE + 1;
+    const ukuranMsiTepat = BATAS_INSTALLER_BESAR_BYTE;
+
+    await buatFileUkuranCepat(path.join(downloadsDir, 'ubuntu.ISO'), ukuranIso);
+    await buatFileUkuranCepat(path.join(downloadsDir, 'setup-app.exe'), ukuranExe);
+    await buatFileUkuranCepat(path.join(downloadsDir, 'paket.zip'), ukuranZip);
+    await buatFileUkuranCepat(path.join(downloadsDir, 'tepat-batas.msi'), ukuranMsiTepat);
+    await buatFileUkuranCepat(path.join(downloadsDir, 'skripsi-besar.pdf'), 80 * 1024 * 1024);
+    await buatFileUkuranCepat(path.join(downloadsDir, 'laporan.docx'), 70 * 1024 * 1024);
+    await buatFileUkuranCepat(path.join(downloadsDir, 'kecil.msix'), 10 * 1024 * 1024);
+
+    const hasil = await pindaiBiangKerokUmum({
+      driveRoot: rootDir,
+      envPaths,
+    });
+
+    const mapSistem = new Map(hasil.fileSistem.map((item) => [item.nama, item]));
+    expect(mapSistem.get('hiberfil.sys')).toMatchObject({
+      ukuranByte: byteHiber,
+      tersedia: true,
+      aksesDitolak: false,
+    });
+    expect(mapSistem.get('pagefile.sys')?.ukuranByte).toBe(bytePage);
+    expect(mapSistem.get('swapfile.sys')?.ukuranByte).toBe(byteSwap);
+    expect(mapSistem.get('Windows\\WinSxS')?.ukuranByte).toBe(byteWinsxs);
+    for (const item of hasil.fileSistem) {
+      expect(item.penjelasan.trim().length).toBeGreaterThan(15);
+    }
+
+    expect(hasil.topAppData).toHaveLength(5);
+    expect(hasil.topAppData.map((item) => item.nama)).toEqual([
+      'RoamingSatu',
+      'LocalSatu',
+      'RoamingDua',
+      'LocalDua',
+      'LocalTiga',
+    ]);
+    for (const node of hasil.topAppData) {
+      expect(node.apakahFolder).toBe(true);
+      expect(node.bolehPindahRecycleBin).toBe(false);
+    }
+
+    expect(hasil.installerDownloads.map((item) => item.nama)).toEqual([
+      'ubuntu.ISO',
+      'setup-app.exe',
+      'paket.zip',
+    ]);
+    expect(hasil.installerDownloads[0]).toMatchObject({
+      ukuranByte: ukuranIso,
+      ekstensi: '.iso',
+      bolehPindahRecycleBin: true,
+    });
+    expect(hasil.installerDownloads[2].ukuranByte).toBe(ukuranZip);
+  });
+
+  it('bukaItemDiExplorer dan pindahItemKeRecycleBin menjaga keamanan path dan tidak pernah menghapus permanen', async () => {
+    const rootDir = buatTempDirUji('cleandows-recycle-');
+    const envPaths = buatEnvFixture(rootDir);
+
+    const folderDownloads = path.join(envPaths.userProfile, 'Downloads');
+    const fileAman = path.join(folderDownloads, 'installer-lama.exe');
+    const fileDokumen = path.join(envPaths.userProfile, 'Documents', 'penting.docx');
+    const fileSistem = path.join(rootDir, 'hiberfil.sys');
+    const folderLuar = path.join(rootDir, 'Luar');
+    const fileLuar = path.join(folderLuar, 'rahasia.txt');
+
+    tulisFile(fileAman, 'exe-aman');
+    tulisFile(fileDokumen, 'dokumen-penting');
+    tulisFile(fileSistem, 'hiber-sistem');
+    tulisFile(fileLuar, 'luar');
+
+    const junctionDownloads = path.join(folderDownloads, 'pintasan-luar');
+    fs.symlinkSync(folderLuar, junctionDownloads, 'junction');
+    const fileLewatJunction = path.join(junctionDownloads, 'rahasia.txt');
+
+    const showItemInFolder = vi.fn();
+    await expect(bukaItemDiExplorer('   ', { showItemInFolder })).rejects.toThrow();
+    await bukaItemDiExplorer(fileAman, { showItemInFolder });
+    expect(showItemInFolder).toHaveBeenCalledWith(path.win32.resolve(fileAman));
+
+    const trashItem = vi.fn<(p: string) => Promise<void>>().mockResolvedValue();
+
+    const hasilFolder = await pindahItemKeRecycleBin(folderDownloads, {
+      envPaths,
+      shellApi: { trashItem },
+    });
+    expect(hasilFolder.berhasil).toBe(false);
+    expect(hasilFolder.alasan).toBeTruthy();
+
+    const hasilSistem = await pindahItemKeRecycleBin(fileSistem, {
+      envPaths,
+      shellApi: { trashItem },
+    });
+    expect(hasilSistem.berhasil).toBe(false);
+
+    const hasilDokumen = await pindahItemKeRecycleBin(fileDokumen, {
+      envPaths,
+      shellApi: { trashItem },
+    });
+    expect(hasilDokumen.berhasil).toBe(false);
+
+    const hasilJunction = await pindahItemKeRecycleBin(fileLewatJunction, {
+      envPaths,
+      shellApi: { trashItem },
+    });
+    expect(hasilJunction.berhasil).toBe(false);
+    expect(trashItem).not.toHaveBeenCalled();
+
+    const hasilAman = await pindahItemKeRecycleBin(fileAman, {
+      envPaths,
+      shellApi: { trashItem },
+    });
+    expect(hasilAman).toEqual({ berhasil: true });
+    expect(trashItem).toHaveBeenCalledTimes(1);
+    expect(trashItem).toHaveBeenCalledWith(path.win32.resolve(fileAman));
+    expect(fs.existsSync(fileAman)).toBe(true);
+
+    const hasilGagalTrash = await pindahItemKeRecycleBin(fileAman, {
+      envPaths,
+      shellApi: {
+        trashItem: vi.fn().mockRejectedValue(new Error('file sedang digunakan')),
+      },
+    });
+    expect(hasilGagalTrash.berhasil).toBe(false);
+    expect(hasilGagalTrash.alasan).toContain('file sedang digunakan');
+  });
+
+  it('daftarDriveLokal menormalisasi output 1 drive dan N drive, serta signal abort menghentikan scan dengan aman', async () => {
+    const runnerSatuDrive: ExecFileRunner = vi.fn().mockResolvedValue({
+      stdout: JSON.stringify({
+        huruf: 'C',
+        root: 'C:\\',
+        label: 'Windows',
+        totalByte: 500_000_000_000,
+        bebasByte: 120_000_000_000,
+        terpakaiByte: 380_000_000_000,
+      }),
+      stderr: '',
+    });
+
+    const satuDrive = await daftarDriveLokal({ runner: runnerSatuDrive });
+    expect(satuDrive).toEqual([
+      {
+        huruf: 'C',
+        root: 'C:\\',
+        label: 'Windows',
+        totalByte: 500_000_000_000,
+        terpakaiByte: 380_000_000_000,
+        bebasByte: 120_000_000_000,
+      },
+    ]);
+
+    const runnerBanyakDrive: ExecFileRunner = vi.fn().mockResolvedValue({
+      stdout: JSON.stringify([
+        {
+          huruf: 'C',
+          root: 'C:\\',
+          label: 'OS',
+          totalByte: 256_000,
+          bebasByte: 56_000,
+        },
+        {
+          huruf: 'D',
+          root: 'D:\\',
+          label: '',
+          totalByte: 1_000_000,
+          bebasByte: 400_000,
+          terpakaiByte: 600_000,
+        },
+      ]),
+      stderr: '',
+    });
+
+    const banyakDrive = await daftarDriveLokal({ runner: runnerBanyakDrive });
+    expect(banyakDrive).toEqual([
+      {
+        huruf: 'C',
+        root: 'C:\\',
+        label: 'OS',
+        totalByte: 256_000,
+        terpakaiByte: 200_000,
+        bebasByte: 56_000,
+      },
+      {
+        huruf: 'D',
+        root: 'D:\\',
+        label: 'Local Disk',
+        totalByte: 1_000_000,
+        terpakaiByte: 600_000,
+        bebasByte: 400_000,
+      },
+    ]);
+
+    const rootDir = buatTempDirUji('cleandows-abort-storage-');
+    const envPaths = buatEnvFixture(rootDir);
+    tulisFile(path.join(rootDir, 'hiberfil.sys'), 'hiber');
+    tulisFile(path.join(rootDir, 'Data', 'a.bin'), 'isi-a');
+
+    const controller = new AbortController();
+    controller.abort();
+
+    const pohonDibatalkan = await pindaiPohonStorage({
+      rootPath: rootDir,
+      signal: controller.signal,
+    });
+    expect(pohonDibatalkan.ukuranByte).toBe(0);
+    expect(pohonDibatalkan.anak).toEqual([]);
+
+    const biangDibatalkan = await pindaiBiangKerokUmum({
+      driveRoot: rootDir,
+      envPaths,
+      signal: controller.signal,
+    });
+    expect(biangDibatalkan.fileSistem).toEqual([]);
+    expect(biangDibatalkan.topAppData).toEqual([]);
+    expect(biangDibatalkan.installerDownloads).toEqual([]);
+  });
+});
