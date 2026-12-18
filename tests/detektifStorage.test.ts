@@ -431,4 +431,93 @@ describe('detektifStorage', () => {
     expect(biangDibatalkan.topAppData).toEqual([]);
     expect(biangDibatalkan.installerDownloads).toEqual([]);
   });
+
+  it('memeriksa tautan atau reparse pada cabang fallthrough stats.isDirectory dan cek root junction', async () => {
+    const rootDir = buatTempDirUji('cleandows-fallthrough-storage-');
+    const byteSah = tulisFile(path.join(rootDir, 'aman.bin'), Buffer.alloc(250, 1));
+    const dirReparseSamar = path.join(rootDir, 'reparse-samar');
+    tulisFile(path.join(dirReparseSamar, 'tidak-boleh-dihitung.bin'), Buffer.alloc(9000, 2));
+
+    const rootNorm = path.win32.resolve(rootDir).toLowerCase();
+    const targetNorm = path.win32.resolve(dirReparseSamar).toLowerCase();
+    const opendirAsli = fs.promises.opendir.bind(fs.promises);
+    const lstatAsli = fs.promises.lstat.bind(fs.promises);
+    let hitunganLstatTarget = 0;
+
+    const opendirMock = (async (dirPath: fs.PathLike, options?: fs.OpenDirOptions) => {
+      const dirNorm = path.win32.resolve(String(dirPath)).toLowerCase();
+      if (dirNorm === targetNorm) {
+        throw new Error('Tidak boleh membuka folder reparse');
+      }
+      if (dirNorm === rootNorm) {
+        const daftarEntri = [
+          { name: 'aman.bin', isDirectory: () => false, isSymbolicLink: () => false },
+          { name: 'reparse-samar', isDirectory: () => false, isSymbolicLink: () => false },
+        ] as unknown as fs.Dirent[];
+        return {
+          async *[Symbol.asyncIterator]() {
+            for (const entri of daftarEntri) {
+              yield entri;
+            }
+          },
+          close: async () => {},
+        } as unknown as fs.Dir;
+      }
+      return opendirAsli(dirPath, options);
+    }) as typeof fs.promises.opendir;
+
+    const lstatMock = (async (target: fs.PathLike, opts?: fs.StatOptions) => {
+      const cekNorm = path.win32.resolve(String(target)).toLowerCase();
+      if (cekNorm === targetNorm) {
+        hitunganLstatTarget += 1;
+        const statsAsli = await lstatAsli(target, opts as undefined);
+        if (hitunganLstatTarget >= 2) {
+          return Object.assign(Object.create(Object.getPrototypeOf(statsAsli)), statsAsli, {
+            isDirectory: () => true,
+            isSymbolicLink: () => true,
+            isFile: () => false,
+          });
+        }
+        return statsAsli;
+      }
+      return lstatAsli(target, opts as undefined);
+    }) as typeof fs.promises.lstat;
+
+    const hasil = await pindaiPohonStorage({
+      rootPath: rootDir,
+      opendirImpl: opendirMock,
+      lstatImpl: lstatMock,
+    });
+
+    expect(hasil.ukuranByte).toBe(byteSah);
+    expect(hasil.anak?.map((item) => item.nama)).toEqual(['aman.bin']);
+    expect(hitunganLstatTarget).toBe(2);
+
+    // Pastikan root yang merupakan junction nyata juga langsung dilewati
+    const targetAsliRoot = path.join(rootDir, 'TargetAsliRoot');
+    tulisFile(path.join(targetAsliRoot, 'rahasia.bin'), Buffer.alloc(1000, 3));
+    const junctionRoot = path.join(rootDir, 'JunctionRoot');
+    fs.symlinkSync(targetAsliRoot, junctionRoot, 'junction');
+
+    const hasilRootJunction = await pindaiPohonStorage({ rootPath: junctionRoot });
+    expect(hasilRootJunction.ukuranByte).toBe(0);
+    expect(hasilRootJunction.anak).toEqual([]);
+  });
+
+  it('menolak path root kosong, mengandung null-byte, atau UNC pada pindaiPohonStorage dan pindaiBiangKerokUmum', async () => {
+    const daftarInputTidakSah = [
+      '',
+      '   ',
+      'C:\\folder\0rahasia',
+      '\\\\server\\share',
+      '//server/share',
+      '\\/server/share',
+      '/\\server/share',
+    ];
+
+    for (const inputTidakSah of daftarInputTidakSah) {
+      await expect(pindaiPohonStorage({ rootPath: inputTidakSah })).rejects.toThrow();
+      await expect(pindaiBiangKerokUmum({ driveRoot: inputTidakSah })).rejects.toThrow();
+    }
+  });
 });

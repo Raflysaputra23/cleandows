@@ -79,10 +79,39 @@ function normalisasiAngkaNonNegatif(nilai: unknown): number {
   return Math.floor(nilai);
 }
 
+function validasiPathInputLokal(targetPath: string, pesanKosong: string): string {
+  if (typeof targetPath !== 'string' || targetPath.trim() === '' || targetPath.includes('\0')) {
+    throw new Error(pesanKosong);
+  }
+  const bersih = targetPath.trim();
+  if (bersih.replace(/\//g, '\\').startsWith('\\\\')) {
+    throw new Error('Path jaringan (UNC) tidak didukung.');
+  }
+  return bersih;
+}
+
 function normalisasiRootDrive(driveRoot: string): string {
-  const bersih = driveRoot.trim();
+  const bersih = validasiPathInputLokal(driveRoot, 'Path root drive tidak valid atau kosong.');
   const siapResolve = /^[a-zA-Z]:$/.test(bersih) ? `${bersih}\\` : bersih;
-  return path.win32.resolve(siapResolve);
+  const hasil = path.win32.resolve(siapResolve);
+  if (hasil.replace(/\//g, '\\').startsWith('\\\\')) {
+    throw new Error('Path jaringan (UNC) tidak didukung.');
+  }
+  return hasil;
+}
+
+async function apakahBolehMasukDirektori(
+  targetPath: string,
+  lstatFn?: typeof fs.promises.lstat,
+): Promise<{ boleh: boolean; aksesDitolak: boolean }> {
+  try {
+    if (await apakahTautanAtauReparse(targetPath, lstatFn ? { lstat: lstatFn } : undefined)) {
+      return { boleh: false, aksesDitolak: false };
+    }
+    return { boleh: true, aksesDitolak: false };
+  } catch (err) {
+    return { boleh: false, aksesDitolak: apakahAksesDitolak(err) };
+  }
 }
 
 function apakahPathSistemDiPohon(targetPath: string, rootScan: string, envPaths: EnvPaths): boolean {
@@ -206,14 +235,10 @@ async function hitungUkuranFolderAman(
 
         const fullPath = path.win32.join(dirSaatIni, entri.name);
         if (entri.isDirectory()) {
-          try {
-            if (await apakahTautanAtauReparse(fullPath)) {
-              continue;
-            }
-          } catch {
-            continue;
+          const cekDir = await apakahBolehMasukDirektori(fullPath);
+          if (cekDir.boleh) {
+            tumpukan.push(fullPath);
           }
-          tumpukan.push(fullPath);
           continue;
         }
 
@@ -228,7 +253,10 @@ async function hitungUkuranFolderAman(
           continue;
         }
         if (stats.isDirectory()) {
-          tumpukan.push(fullPath);
+          const cekDir = await apakahBolehMasukDirektori(fullPath);
+          if (cekDir.boleh) {
+            tumpukan.push(fullPath);
+          }
           continue;
         }
         if (stats.isFile()) {
@@ -332,8 +360,7 @@ async function pindaiFileSistem(
     'Gudang komponen inti Windows (Component Store) yang menyimpan berkas pembaruan dan pemulihan sistem. Menghapus folder ini secara manual dapat merusak Windows.';
 
   try {
-    const statsWinsxs = await fs.promises.lstat(winsxsPath);
-    if (statsWinsxs.isSymbolicLink() || !statsWinsxs.isDirectory()) {
+    if (await apakahTautanAtauReparse(winsxsPath)) {
       hasil.push({
         nama: 'Windows\\WinSxS',
         path: winsxsPath,
@@ -343,15 +370,27 @@ async function pindaiFileSistem(
         aksesDitolak: false,
       });
     } else {
-      const statistik = await hitungUkuranFolderAman(winsxsPath, signal);
-      hasil.push({
-        nama: 'Windows\\WinSxS',
-        path: winsxsPath,
-        ukuranByte: statistik.ukuranByte,
-        penjelasan: penjelasanWinsxs,
-        tersedia: true,
-        aksesDitolak: statistik.aksesDitolak,
-      });
+      const statsWinsxs = await fs.promises.lstat(winsxsPath);
+      if (statsWinsxs.isSymbolicLink() || !statsWinsxs.isDirectory()) {
+        hasil.push({
+          nama: 'Windows\\WinSxS',
+          path: winsxsPath,
+          ukuranByte: 0,
+          penjelasan: penjelasanWinsxs,
+          tersedia: false,
+          aksesDitolak: false,
+        });
+      } else {
+        const statistik = await hitungUkuranFolderAman(winsxsPath, signal);
+        hasil.push({
+          nama: 'Windows\\WinSxS',
+          path: winsxsPath,
+          ukuranByte: statistik.ukuranByte,
+          penjelasan: penjelasanWinsxs,
+          tersedia: true,
+          aksesDitolak: statistik.aksesDitolak,
+        });
+      }
     }
   } catch (err) {
     hasil.push({
@@ -413,20 +452,10 @@ async function pindaiTopAppData(
         }
 
         const subPath = path.win32.join(induk, entri.name);
-        let apakahDir = entri.isDirectory();
-        if (!apakahDir) {
+        if (!entri.isDirectory()) {
           try {
             const statsSub = await fs.promises.lstat(subPath);
-            if (statsSub.isSymbolicLink()) {
-              continue;
-            }
-            apakahDir = statsSub.isDirectory();
-          } catch {
-            continue;
-          }
-        } else {
-          try {
-            if (await apakahTautanAtauReparse(subPath)) {
+            if (statsSub.isSymbolicLink() || !statsSub.isDirectory()) {
               continue;
             }
           } catch {
@@ -434,7 +463,8 @@ async function pindaiTopAppData(
           }
         }
 
-        if (!apakahDir) {
+        const cekSub = await apakahBolehMasukDirektori(subPath);
+        if (!cekSub.boleh) {
           continue;
         }
 
@@ -508,14 +538,10 @@ async function pindaiInstallerDownloads(
 
         const fullPath = path.win32.join(dirSaatIni, entri.name);
         if (entri.isDirectory()) {
-          try {
-            if (await apakahTautanAtauReparse(fullPath)) {
-              continue;
-            }
-          } catch {
-            continue;
+          const cekDir = await apakahBolehMasukDirektori(fullPath);
+          if (cekDir.boleh) {
+            tumpukan.push(fullPath);
           }
-          tumpukan.push(fullPath);
           continue;
         }
 
@@ -535,7 +561,10 @@ async function pindaiInstallerDownloads(
           continue;
         }
         if (stats.isDirectory()) {
-          tumpukan.push(fullPath);
+          const cekDir = await apakahBolehMasukDirektori(fullPath);
+          if (cekDir.boleh) {
+            tumpukan.push(fullPath);
+          }
           continue;
         }
         if (!stats.isFile() || stats.size <= BATAS_INSTALLER_BESAR_BYTE) {
@@ -630,6 +659,7 @@ export async function pindaiBiangKerokUmum(opsi: {
   topAppData: NodeStorage[];
   installerDownloads: ItemInstallerDownloads[];
 }> {
+  const driveSiap = normalisasiRootDrive(opsi.driveRoot);
   if (opsi.signal?.aborted) {
     return {
       fileSistem: [],
@@ -639,7 +669,6 @@ export async function pindaiBiangKerokUmum(opsi: {
   }
 
   const envPaths = opsi.envPaths ?? ambilEnvPathsWindows();
-  const driveSiap = normalisasiRootDrive(opsi.driveRoot);
 
   const [fileSistem, topAppData, installerDownloads] = await Promise.all([
     pindaiFileSistem(driveSiap, opsi.signal),
@@ -684,6 +713,9 @@ export async function pindaiPohonStorage(opsi: {
   );
 
   try {
+    if (await apakahTautanAtauReparse(rootSiap, { lstat: lstatFn })) {
+      return buatNodeFolderKosong(namaRoot, rootSiap, false);
+    }
     const statsRoot = await lstatFn(rootSiap);
     if (statsRoot.isSymbolicLink() || !statsRoot.isDirectory()) {
       return buatNodeFolderKosong(namaRoot, rootSiap, false);
@@ -748,12 +780,9 @@ export async function pindaiPohonStorage(opsi: {
           const fullPath = path.win32.join(dirPath, entri.name);
 
           if (entri.isDirectory()) {
-            try {
-              if (await apakahTautanAtauReparse(fullPath, { lstat: lstatFn })) {
-                continue;
-              }
-            } catch (err) {
-              if (apakahAksesDitolak(err)) {
+            const cekDir = await apakahBolehMasukDirektori(fullPath, lstatFn);
+            if (!cekDir.boleh) {
+              if (cekDir.aksesDitolak) {
                 anakLangsung.push(buatNodeFolderKosong(entri.name, fullPath, true));
               }
               continue;
@@ -784,6 +813,13 @@ export async function pindaiPohonStorage(opsi: {
           }
 
           if (stats.isDirectory()) {
+            const cekDir = await apakahBolehMasukDirektori(fullPath, lstatFn);
+            if (!cekDir.boleh) {
+              if (cekDir.aksesDitolak) {
+                anakLangsung.push(buatNodeFolderKosong(entri.name, fullPath, true));
+              }
+              continue;
+            }
             subFolders.push({ nama: entri.name, path: fullPath });
             continue;
           }
@@ -844,14 +880,7 @@ export async function bukaItemDiExplorer(
   targetPath: string,
   shellApi?: ShellExplorerApi,
 ): Promise<void> {
-  if (typeof targetPath !== 'string' || targetPath.trim() === '' || targetPath.includes('\0')) {
-    throw new Error('Path item tidak valid.');
-  }
-  const bersih = targetPath.trim();
-  if (bersih.replace(/\//g, '\\').startsWith('\\\\')) {
-    throw new Error('Path jaringan (UNC) tidak didukung.');
-  }
-
+  const bersih = validasiPathInputLokal(targetPath, 'Path item tidak valid.');
   const resolved = path.win32.resolve(bersih);
   const api = shellApi ?? (await ambilShellElectron());
   api.showItemInFolder(resolved);
