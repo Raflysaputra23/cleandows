@@ -1,0 +1,53 @@
+@import "tailwindcss";
+
+:root {
+  --warna-latar: #0b1120;
+  --warna-permukaan: #111827;
+  --warna-permukaan-2: #1e293b;
+  --warna-border: #263244;
+  --warna-teks: #f1f5f9;
+  --warna-teks-sekunder: #94a3b8;
+  --aksen-biru: #3b82f6;
+  --aksen-emerald: #10b981;
+  --aksen-amber: #f59e0b;
+  --aksen-merah: #ef4444;
+  color-scheme: dark;
+}
+
+[data-tema="terang"] {
+  --warna-latar: #f1f5f9;
+  --warna-permukaan: #ffffff;
+  --warna-permukaan-2: #e2e8f0;
+  --warna-border: #cbd5e1;
+  --warna-teks: #0f172a;
+  --warna-teks-sekunder: #475569;
+  --aksen-biru: #2563eb;
+  --aksen-emerald: #059669;
+  --aksen-amber: #d97706;
+  --aksen-merah: #dc2626;
+  color-scheme: light;
+}
+
+@theme inline {
+  --color-latar: var(--warna-latar);
+  --color-permukaan: var(--warna-permukaan);
+  --color-permukaan-2: var(--warna-permukaan-2);
+  --color-garis: var(--warna-border);
+  --color-utama: var(--warna-teks);
+  --color-sekunder: var(--warna-teks-sekunder);
+  --color-aksen-biru: var(--aksen-biru);
+  --color-aksen-emerald: var(--aksen-emerald);
+  --color-aksen-amber: var(--aksen-amber);
+  --color-aksen-merah: var(--aksen-merah);
+}
+
+html,
+body,
+#root {
+  height: 100%;
+  margin: 0;
+  background-color: var(--warna-latar);
+  color: var(--warna-teks);
+  font-family: "Segoe UI", system-ui, -apple-system, sans-serif;
+  -webkit-font-smoothing: antialiased;
+}
