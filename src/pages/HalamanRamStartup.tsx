@@ -66,31 +66,42 @@ export function HalamanRamStartup({
 
   const kontainerGulirRef = useRef<HTMLDivElement | null>(null);
   const sedangFetchRamRef = useRef(false);
+  const urutanFetchRamRef = useRef(0);
+  const urutanFetchStartupRef = useRef(0);
   // Pakai ref agar perubahan status muat tidak memicu effect fetch ulang secara ganda
   const sudahMuatStartupRef = useRef(false);
   const isAdminSebelumnyaRef = useRef(isAdmin);
 
-  const muatSnapshotRam = useCallback(async (tampilkanSpinner = false) => {
-    if (sedangFetchRamRef.current) {
+  const muatSnapshotRam = useCallback(async (tampilkanSpinner = false, paksa = false) => {
+    if (!paksa && sedangFetchRamRef.current) {
       return;
     }
+    const urutanSaatIni = ++urutanFetchRamRef.current;
     sedangFetchRamRef.current = true;
     if (tampilkanSpinner) {
       setSedangMuatRam(true);
     }
     try {
       const snapshot = await window.cleandowsApi.ambilSnapshotRam();
+      if (urutanSaatIni !== urutanFetchRamRef.current) {
+        return;
+      }
       setInfoRam(snapshot.infoRam);
       setDaftarGrup(snapshot.daftarGrup);
       setPesanErrorMuatRam(null);
     } catch (err) {
+      if (urutanSaatIni !== urutanFetchRamRef.current) {
+        return;
+      }
       setPesanErrorMuatRam(
         err instanceof Error ? err.message : 'Gagal memuat snapshot penggunaan RAM.',
       );
     } finally {
-      sedangFetchRamRef.current = false;
-      if (tampilkanSpinner) {
-        setSedangMuatRam(false);
+      if (urutanSaatIni === urutanFetchRamRef.current) {
+        sedangFetchRamRef.current = false;
+        if (tampilkanSpinner) {
+          setSedangMuatRam(false);
+        }
       }
     }
   }, []);
@@ -147,18 +158,27 @@ export function HalamanRamStartup({
   }, [aktif, muatSnapshotRam]);
 
   const muatDaftarStartup = useCallback(async () => {
+    const urutanSaatIni = ++urutanFetchStartupRef.current;
     setSedangMuatStartup(true);
     setPesanErrorStartup(null);
     try {
       const items = await window.cleandowsApi.daftarStartup();
+      if (urutanSaatIni !== urutanFetchStartupRef.current) {
+        return;
+      }
       setDaftarStartup(items);
       sudahMuatStartupRef.current = true;
     } catch (err) {
+      if (urutanSaatIni !== urutanFetchStartupRef.current) {
+        return;
+      }
       setPesanErrorStartup(
         err instanceof Error ? err.message : 'Gagal memuat daftar aplikasi startup.',
       );
     } finally {
-      setSedangMuatStartup(false);
+      if (urutanSaatIni === urutanFetchStartupRef.current) {
+        setSedangMuatStartup(false);
+      }
     }
   }, []);
 
@@ -203,9 +223,12 @@ export function HalamanRamStartup({
 
       if (hasil.status === 'masihAktif' && target.mode === 'halus') {
         try {
+          const urutanSaatIni = ++urutanFetchRamRef.current;
           const snapshot = await window.cleandowsApi.ambilSnapshotRam();
-          setInfoRam(snapshot.infoRam);
-          setDaftarGrup(snapshot.daftarGrup);
+          if (urutanSaatIni === urutanFetchRamRef.current) {
+            setInfoRam(snapshot.infoRam);
+            setDaftarGrup(snapshot.daftarGrup);
+          }
           const grupSegar = snapshot.daftarGrup.find(
             (g) => g.namaAplikasi.toLowerCase() === target.namaAplikasi.toLowerCase(),
           );
@@ -246,7 +269,7 @@ export function HalamanRamStartup({
       }
 
       kontainerGulirRef.current?.scrollTo({ top: 0, behavior: 'smooth' });
-      await muatSnapshotRam(false);
+      await muatSnapshotRam(false, true);
     } catch (err) {
       setModalTutup(null);
       setPesanErrorTutupApp({
@@ -282,6 +305,7 @@ export function HalamanRamStartup({
         return;
       }
 
+      urutanFetchStartupRef.current += 1;
       setDaftarStartup((sebelumnya) =>
         sebelumnya.map((entri) =>
           entri.id === item.id ? { ...entri, aktif: statusBaru } : entri,
@@ -401,7 +425,7 @@ export function HalamanRamStartup({
 
               <button
                 type="button"
-                onClick={() => void muatSnapshotRam(true)}
+                onClick={() => void muatSnapshotRam(true, true)}
                 disabled={sedangMuatRam}
                 className="inline-flex items-center gap-1.5 rounded-xl border border-garis bg-permukaan px-3 py-1.5 text-xs font-medium text-utama transition hover:bg-permukaan-2 disabled:opacity-60"
               >
@@ -413,7 +437,7 @@ export function HalamanRamStartup({
             <button
               type="button"
               onClick={() => void muatDaftarStartup()}
-              disabled={sedangMuatStartup}
+              disabled={sedangMuatStartup || Boolean(sedangUbahStartupId)}
               className="inline-flex items-center gap-1.5 rounded-xl border border-garis bg-permukaan px-3 py-1.5 text-xs font-medium text-utama transition hover:bg-permukaan-2 disabled:opacity-60"
             >
               <RefreshCw
@@ -647,7 +671,6 @@ export function HalamanRamStartup({
             ) : (
               <div className="space-y-2.5">
                 {daftarStartup.map((item) => {
-                  const sedangDiproses = sedangUbahStartupId === item.id;
                   const terkunci = !item.bisaDiubah;
                   const adalahSumberSistem = item.perluAdmin;
 
@@ -708,9 +731,9 @@ export function HalamanRamStartup({
                           role="switch"
                           aria-checked={item.aktif}
                           aria-label={`Ubah status startup ${item.nama}`}
-                          disabled={terkunci || sedangDiproses}
+                          disabled={terkunci || sedangMuatStartup || Boolean(sedangUbahStartupId)}
                           onClick={() => void tanganiToggleStartup(item)}
-                          className={`relative inline-flex h-6 w-11 shrink-0 items-center rounded-full transition-colors focus:outline-none disabled:cursor-not-allowed disabled:opacity-50 ${
+                          className={`relative inline-flex h-6 w-11 shrink-0 items-center rounded-full transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-aksen-biru focus-visible:ring-offset-2 focus-visible:ring-offset-permukaan disabled:cursor-not-allowed disabled:opacity-50 ${
                             item.aktif ? 'bg-aksen-emerald' : 'bg-permukaan-2'
                           }`}
                         >

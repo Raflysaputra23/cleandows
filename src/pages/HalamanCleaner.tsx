@@ -223,7 +223,7 @@ export function HalamanCleaner({
 
   useEffect(() => {
     const lepasScan = window.cleandowsApi.onProgressScan((progress) => {
-      if (!sedangScanRef.current) {
+      if (!sedangScanRef.current || (progress.scope && progress.scope !== 'cleaner')) {
         return;
       }
       setProgressAktif(progress);
@@ -378,7 +378,7 @@ export function HalamanCleaner({
           if (!itemBersih) {
             return kat;
           }
-          if (!itemBersih.error && itemBersih.jumlahDilewati === 0) {
+          if (!ringkasan.dibatalkan && !itemBersih.error && itemBersih.jumlahDilewati === 0) {
             return {
               ...kat,
               totalByte: 0,
@@ -387,15 +387,17 @@ export function HalamanCleaner({
               catatan: 'Sudah dibersihkan — klik Scan Sampah untuk pemindaian terbaru',
             };
           }
-          if (itemBersih.jumlahDihapus > 0 || itemBersih.berhasilByte > 0) {
+          if (ringkasan.dibatalkan || itemBersih.jumlahDihapus > 0 || itemBersih.berhasilByte > 0) {
             return {
               ...kat,
               totalByte: Math.max(0, kat.totalByte - itemBersih.berhasilByte),
               jumlahFile: Math.max(0, kat.jumlahFile - itemBersih.jumlahDihapus),
               sampelTerbesar: [],
-              catatan: itemBersih.error
-                ? 'Sudah dibersihkan sebagian — klik Scan Sampah untuk pemindaian terbaru'
-                : 'Sudah dibersihkan — klik Scan Sampah untuk pemindaian terbaru',
+              catatan: ringkasan.dibatalkan
+                ? 'Dibatalkan sebagian — klik Scan Sampah untuk pemindaian terbaru'
+                : itemBersih.error
+                  ? 'Sudah dibersihkan sebagian — klik Scan Sampah untuk pemindaian terbaru'
+                  : 'Sudah dibersihkan — klik Scan Sampah untuk pemindaian terbaru',
             };
           }
           return kat;

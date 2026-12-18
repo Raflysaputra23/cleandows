@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import {
+  ambilPathPowershell,
   encodePerintahPowershell,
   formatPesanErrorPowershell,
   jalankanPowershellJson,
@@ -36,7 +37,8 @@ describe('jembatanWindows', () => {
     expect(mockRunner).toHaveBeenCalledTimes(1);
 
     const [file, args, options] = mockRunner.mock.calls[0];
-    expect(file).toBe('powershell.exe');
+    expect(file).toBe(ambilPathPowershell());
+    expect(file.toLowerCase()).toMatch(/\\system32\\windowspowershell\\v1\.0\\powershell\.exe$/);
     expect(args[0]).toBe('-NoProfile');
     expect(args[1]).toBe('-NonInteractive');
     expect(args[2]).toBe('-EncodedCommand');
@@ -101,5 +103,22 @@ describe('jembatanWindows', () => {
     expect(formatPesanErrorPowershell(new Error('Command failed: powershell.exe -EncodedCommand QUJD'))).toBe(
       'Perintah PowerShell gagal dijalankan.',
     );
+
+    const errorClixml = Object.assign(
+      new Error('Command failed: powershell.exe -EncodedCommand QUJD'),
+      {
+        stderr:
+          '#< CLIXML\r\n<Objs Version="1.1.0.1" xmlns="http://schemas.microsoft.com/powershell/2004/04">' +
+          '<S S="Error">Access &amp; izin &lt;ditolak&gt;_x000D__x000A_</S>' +
+          '<S S="Error">At line:1 char:1_x000D__x000A_</S>' +
+          '<S S="Error">+ throw "rahasia"_x000D__x000A_</S>' +
+          '<S S="Error">    + CategoryInfo          : OperationStopped_x000D__x000A_</S>' +
+          '<S S="Error">    + FullyQualifiedErrorId : Uji_x000D__x000A_</S></Objs>',
+      },
+    );
+    const pesanClixml = formatPesanErrorPowershell(errorClixml);
+    expect(pesanClixml).toBe('Access & izin <ditolak>');
+    expect(pesanClixml).not.toContain('CLIXML');
+    expect(pesanClixml).not.toContain('throw "rahasia"');
   });
 });

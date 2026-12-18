@@ -1,4 +1,4 @@
-import { useEffect } from 'react';
+import { useEffect, useRef } from 'react';
 import { AlertTriangle, Loader2, X } from 'lucide-react';
 
 export interface ModalKonfirmasiProps {
@@ -28,22 +28,73 @@ export function ModalKonfirmasi({
   onKonfirmasi,
   onBatal,
 }: ModalKonfirmasiProps) {
+  const kontainerDialogRef = useRef<HTMLDivElement | null>(null);
+  const fokusSebelumnyaRef = useRef<HTMLElement | null>(null);
+  const onBatalRef = useRef(onBatal);
+  const sedangMemprosesRef = useRef(sedangMemproses);
+
+  onBatalRef.current = onBatal;
+  sedangMemprosesRef.current = sedangMemproses;
+
   useEffect(() => {
     if (!terbuka) {
       return;
     }
 
+    fokusSebelumnyaRef.current =
+      document.activeElement instanceof HTMLElement ? document.activeElement : null;
+
+    const daftarFokusabel = (): HTMLElement[] => {
+      if (!kontainerDialogRef.current) {
+        return [];
+      }
+      return Array.from(
+        kontainerDialogRef.current.querySelectorAll<HTMLElement>(
+          'button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])',
+        ),
+      );
+    };
+
+    const targetAwal = daftarFokusabel();
+    targetAwal[targetAwal.length - 1]?.focus();
+
     const tanganiTombol = (event: KeyboardEvent) => {
-      if (event.key === 'Escape' && !sedangMemproses) {
-        onBatal();
+      if (event.key === 'Escape' && !sedangMemprosesRef.current) {
+        onBatalRef.current();
+        return;
+      }
+      if (event.key === 'Tab') {
+        const elemen = daftarFokusabel();
+        if (elemen.length === 0) {
+          event.preventDefault();
+          return;
+        }
+        const pertama = elemen[0];
+        const terakhir = elemen[elemen.length - 1];
+        if (event.shiftKey) {
+          if (
+            document.activeElement === pertama ||
+            !kontainerDialogRef.current?.contains(document.activeElement)
+          ) {
+            event.preventDefault();
+            terakhir.focus();
+          }
+        } else if (
+          document.activeElement === terakhir ||
+          !kontainerDialogRef.current?.contains(document.activeElement)
+        ) {
+          event.preventDefault();
+          pertama.focus();
+        }
       }
     };
 
     window.addEventListener('keydown', tanganiTombol);
     return () => {
       window.removeEventListener('keydown', tanganiTombol);
+      fokusSebelumnyaRef.current?.focus();
     };
-  }, [terbuka, sedangMemproses, onBatal]);
+  }, [terbuka]);
 
   if (!terbuka) {
     return null;
@@ -62,6 +113,7 @@ export function ModalKonfirmasi({
       }}
     >
       <div
+        ref={kontainerDialogRef}
         className="w-full max-w-lg rounded-2xl border border-garis bg-permukaan p-6 shadow-2xl"
         onClick={(event) => event.stopPropagation()}
       >

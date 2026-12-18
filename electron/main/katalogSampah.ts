@@ -2,7 +2,9 @@ import fs from 'node:fs';
 import path from 'node:path';
 import type { GrupKategoriSampah, KategoriSampahId } from '../../shared/types';
 import {
+  apakahAdaIndukTautan,
   apakahTautanAtauReparse,
+  kanonisasiPathAman,
   normalisasiPathWindows,
   type EnvPaths,
 } from './penjagaKeamananPath';
@@ -48,17 +50,65 @@ const SUMBER_CHROMIUM: ReadonlyArray<{ segmen: string[]; tunggalDiRoot: boolean 
   { segmen: ['Vivaldi', 'User Data'], tunggalDiRoot: false },
 ];
 
-function deduplikasiPath(daftar: string[]): string[] {
+async function deduplikasiPathAman(
+  daftar: string[],
+  opsi?: {
+    lstat?: typeof fs.promises.lstat;
+    realpath?: typeof fs.promises.realpath;
+  },
+): Promise<string[]> {
+  const lstatFn = opsi?.lstat ?? fs.promises.lstat;
+  const realpathFn = opsi?.realpath ?? fs.promises.realpath;
   const sudahAda = new Set<string>();
-  const hasil: string[] = [];
+  const kandidat: Array<{ pathAsli: string; norm: string; segmen: number }> = [];
 
   for (const item of daftar) {
-    const kunci = normalisasiPathWindows(item);
+    if (!item || item.trim() === '') {
+      continue;
+    }
+    const tersolusi = path.win32.resolve(item);
+
+    let pathKanonik = tersolusi;
+    try {
+      const stats = await lstatFn(tersolusi);
+      if (stats.isSymbolicLink() || !stats.isDirectory()) {
+        continue;
+      }
+      if (await apakahAdaIndukTautan(tersolusi, lstatFn)) {
+        continue;
+      }
+      pathKanonik = await kanonisasiPathAman(tersolusi, realpathFn);
+    } catch {
+      pathKanonik = await kanonisasiPathAman(tersolusi, realpathFn);
+    }
+
+    const kunci = normalisasiPathWindows(pathKanonik);
     if (!kunci || sudahAda.has(kunci)) {
       continue;
     }
     sudahAda.add(kunci);
-    hasil.push(path.win32.resolve(item));
+    kandidat.push({
+      pathAsli: pathKanonik,
+      norm: kunci,
+      segmen: kunci.split('\\').filter(Boolean).length,
+    });
+  }
+
+  // Urutkan dari folder induk terpendek agar path anak (misal Temp RDP di bawah LocalAppData\Temp) terpangkas
+  kandidat.sort((a, b) => a.segmen - b.segmen || a.norm.length - b.norm.length);
+  const hasilNorm: string[] = [];
+  const hasil: string[] = [];
+
+  for (const item of kandidat) {
+    const tercakupInduk = hasilNorm.some((induk) => {
+      const prefix = induk.endsWith('\\') ? induk : `${induk}\\`;
+      return item.norm === induk || item.norm.startsWith(prefix);
+    });
+    if (tercakupInduk) {
+      continue;
+    }
+    hasilNorm.push(item.norm);
+    hasil.push(item.pathAsli);
   }
 
   return hasil;
@@ -97,7 +147,7 @@ async function resolusiSubfolderAman(
 
 async function resolusiDaftarSubfolderAman(
   daftarTarget: ReadonlyArray<{ basisDir: string; segmen: readonly string[] }>,
-  opsi?: { lstat?: typeof fs.promises.lstat },
+  opsi?: { lstat?: typeof fs.promises.lstat; realpath?: typeof fs.promises.realpath },
 ): Promise<string[]> {
   const hasil: string[] = [];
 
@@ -108,7 +158,7 @@ async function resolusiDaftarSubfolderAman(
     }
   }
 
-  return deduplikasiPath(hasil);
+  return deduplikasiPathAman(hasil, opsi);
 }
 
 async function kumpulkanCacheProfilChromium(
@@ -185,14 +235,19 @@ async function temukanPathCacheBrowser(
     }
   }
 
-  return deduplikasiPath(hasil);
+  return deduplikasiPathAman(hasil, opsi);
 }
 
 export async function bangunKatalogSampah(
   envPaths: EnvPaths,
-  opsi?: { lstat?: typeof fs.promises.lstat },
+  opsi?: { lstat?: typeof fs.promises.lstat; realpath?: typeof fs.promises.realpath },
 ): Promise<DefinisiTargetKategori[]> {
   const [
+    pathUserTemp,
+    pathDirectxShader,
+    pathWinTemp,
+    pathDevNpm,
+    pathDevPnpm,
     pathBrowserCache,
     pathThumbnail,
     pathUserWer,
@@ -206,6 +261,17 @@ export async function bangunKatalogSampah(
     pathNuget,
     pathVscode,
   ] = await Promise.all([
+    deduplikasiPathAman([envPaths.tempDir, path.win32.join(envPaths.localAppData, 'Temp')], opsi),
+    deduplikasiPathAman([path.win32.join(envPaths.localAppData, 'D3DSCache')], opsi),
+    deduplikasiPathAman([path.win32.join(envPaths.windowsDir, 'Temp')], opsi),
+    deduplikasiPathAman(
+      [
+        path.win32.join(envPaths.localAppData, 'npm-cache'),
+        path.win32.join(envPaths.appData, 'npm-cache'),
+      ],
+      opsi,
+    ),
+    deduplikasiPathAman([path.win32.join(envPaths.localAppData, 'pnpm-cache')], opsi),
     temukanPathCacheBrowser(envPaths, opsi),
     resolusiDaftarSubfolderAman(
       [{ basisDir: envPaths.localAppData, segmen: ['Microsoft', 'Windows', 'Explorer'] }],
@@ -303,10 +369,7 @@ export async function bangunKatalogSampah(
       perluAdmin: false,
       tercentangDefault: true,
       jenis: 'folder',
-      daftarPath: deduplikasiPath([
-        envPaths.tempDir,
-        path.win32.join(envPaths.localAppData, 'Temp'),
-      ]),
+      daftarPath: pathUserTemp,
     },
     {
       id: 'recycle-bin',
@@ -337,7 +400,7 @@ export async function bangunKatalogSampah(
       perluAdmin: false,
       tercentangDefault: true,
       jenis: 'folder',
-      daftarPath: deduplikasiPath([path.win32.join(envPaths.localAppData, 'D3DSCache')]),
+      daftarPath: pathDirectxShader,
     },
     {
       id: 'user-wer-dumps',
@@ -367,7 +430,7 @@ export async function bangunKatalogSampah(
       perluAdmin: true,
       tercentangDefault: true,
       jenis: 'folder',
-      daftarPath: deduplikasiPath([path.win32.join(envPaths.windowsDir, 'Temp')]),
+      daftarPath: pathWinTemp,
     },
     {
       id: 'windows-update',
@@ -408,10 +471,7 @@ export async function bangunKatalogSampah(
       perluAdmin: false,
       tercentangDefault: false,
       jenis: 'folder',
-      daftarPath: deduplikasiPath([
-        path.win32.join(envPaths.localAppData, 'npm-cache'),
-        path.win32.join(envPaths.appData, 'npm-cache'),
-      ]),
+      daftarPath: pathDevNpm,
     },
     {
       id: 'dev-pip',
@@ -444,7 +504,7 @@ export async function bangunKatalogSampah(
       perluAdmin: false,
       tercentangDefault: false,
       jenis: 'folder',
-      daftarPath: deduplikasiPath([path.win32.join(envPaths.localAppData, 'pnpm-cache')]),
+      daftarPath: pathDevPnpm,
     },
     {
       id: 'dev-composer',

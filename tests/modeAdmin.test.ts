@@ -92,7 +92,8 @@ describe('modeAdmin', () => {
       pesan: expect.any(String),
     });
 
-    const [, args] = mockRunner.mock.calls[0];
+    const [, args, options] = mockRunner.mock.calls[0];
+    expect(options?.timeout).toBeGreaterThanOrEqual(120_000);
     const skrip = decodeCommand(args);
     expect(skrip).toContain('Start-Process');
     expect(skrip).toContain('-ArgumentList $argString');

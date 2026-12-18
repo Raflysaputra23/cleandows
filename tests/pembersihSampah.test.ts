@@ -301,7 +301,7 @@ describe('pembersihSampah', () => {
   it('melewati file terkunci EBUSY, EPERM, dan EACCES sambil tetap menghapus file lain', async () => {
     const rootDir = buatTempDirUji('cleandows-bersih-locked-');
     const envPaths = buatEnvFixture(rootDir);
-    const sekarangMs = Date.UTC(2026, 11, 19, 10, 0, 0);
+    const sekarangMs = Date.now() + GRACE_PERIOD_TEMP_MS + 120_000;
     const waktuLamaMs = sekarangMs - GRACE_PERIOD_TEMP_MS - 60_000;
 
     const fileBusy = path.join(envPaths.tempDir, 'busy.tmp');
@@ -757,5 +757,72 @@ describe('pembersihSampah', () => {
     expect(fs.existsSync(fileZipEkstrak)).toBe(true);
     expect(hasil.hasilPerKategori[0].jumlahDihapus).toBe(0);
     expect(hasil.hasilPerKategori[0].jumlahDilewati).toBe(1);
+  });
+
+  it('menolak penghapusan ketika subfolder di stack LIFO diganti menjadi NTFS junction saat berjalan (TOCTOU)', async () => {
+    const rootDir = buatTempDirUji('cleandows-bersih-toctou-');
+    const envPaths = buatEnvFixture(rootDir);
+    const sekarangMs = Date.now() + GRACE_PERIOD_TEMP_MS + 120_000;
+    const waktuLamaMs = sekarangMs - GRACE_PERIOD_TEMP_MS - 60_000;
+
+    const proyekLuar = path.join(rootDir, 'proyek-kuliah-rahasia');
+    const filePenting = path.join(proyekLuar, 'skripsi.docx');
+    tulisFile(filePenting, 'isi-penting-utuh', waktuLamaMs);
+
+    const dirA = path.join(envPaths.tempDir, 'aaa-antre');
+    const dirB = path.join(envPaths.tempDir, 'zzz-duluan');
+    fs.mkdirSync(dirA, { recursive: true });
+    const filePemicu = path.join(dirB, 'pemicu.tmp');
+    tulisFile(filePemicu, 'trigger', waktuLamaMs);
+
+    let sudahDitukar = false;
+    const hapusFileToctou = vi.fn(async (targetPath: string) => {
+      await fs.promises.unlink(targetPath);
+      if (!sudahDitukar && path.win32.resolve(targetPath) === path.win32.resolve(filePemicu)) {
+        sudahDitukar = true;
+        fs.rmSync(dirA, { recursive: true, force: true });
+        fs.symlinkSync(proyekLuar, dirA, 'junction');
+      }
+    });
+
+    await bersihkanKategoriTerpilih({
+      kategoriIds: ['user-temp'],
+      isAdmin: false,
+      envPaths,
+      sekarangMs,
+      deps: { runner: buatRunnerKosong(), hapusFile: hapusFileToctou },
+    });
+
+    expect(sudahDitukar).toBe(true);
+    expect(fs.existsSync(filePenting)).toBe(true);
+    expect(fs.readFileSync(filePenting, 'utf8')).toBe('isi-penting-utuh');
+  });
+
+  it('tidak mengeksekusi Clear-RecycleBin jika signal dibatalkan saat pengukuran awal berjalan', async () => {
+    const rootDir = buatTempDirUji('cleandows-bersih-abort-rb-');
+    const envPaths = buatEnvFixture(rootDir);
+    const controller = new AbortController();
+    const skripDipanggil: string[] = [];
+
+    const mockRunner = vi.fn<ExecFileRunner>().mockImplementation(async (_file, args) => {
+      const skrip = dekodeSkrip(args);
+      skripDipanggil.push(skrip);
+      if (skrip.includes('SHQueryRecycleBinW')) {
+        controller.abort();
+        return { stdout: JSON.stringify({ totalByte: 5000, jumlahFile: 5 }), stderr: '' };
+      }
+      return { stdout: '', stderr: '' };
+    });
+
+    const hasil = await bersihkanKategoriTerpilih({
+      kategoriIds: ['recycle-bin'],
+      isAdmin: false,
+      envPaths,
+      signal: controller.signal,
+      deps: { runner: mockRunner },
+    });
+
+    expect(hasil.dibatalkan).toBe(true);
+    expect(skripDipanggil.some((s) => s.includes('Clear-RecycleBin'))).toBe(false);
   });
 });

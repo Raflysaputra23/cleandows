@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import type {
   HasilDetektifStorage,
+  HasilRelaunchAdmin,
   InfoDrive,
   KategoriSampahId,
   ProgressScan,
@@ -206,7 +207,10 @@ describe('registerIpc', () => {
         signal: expect.any(AbortSignal),
       }),
     );
-    expect(send).toHaveBeenCalledWith(CHANNEL_IPC.progressBersih, progressContoh);
+    expect(send).toHaveBeenCalledWith(CHANNEL_IPC.progressBersih, {
+      ...progressContoh,
+      scope: 'cleaner',
+    });
   });
 
   it('detektif:pindahRecycleBin dan detektif:bukaExplorer menolak payload tidak sah serta meneruskan penolakan guard', async () => {
@@ -320,7 +324,10 @@ describe('registerIpc', () => {
         signal: expect.any(AbortSignal),
       }),
     );
-    expect(send).toHaveBeenCalledWith(CHANNEL_IPC.progressScan, progressContoh);
+    expect(send).toHaveBeenCalledWith(CHANNEL_IPC.progressScan, {
+      ...progressContoh,
+      scope: 'detektif',
+    });
   });
 
   it('ram:tutupAplikasi menolak pids kosong/negatif/desimal/sparse/tak aman/non-array atau mode tidak valid', async () => {
@@ -542,5 +549,88 @@ describe('registerIpc', () => {
     expect(signalOperasi?.aborted).toBe(true);
     selesaikan?.();
     await expect(janji).resolves.toMatchObject({ dibatalkan: true });
+  });
+
+  it('menyertakan scope pada progress, menahan event pasca-abort, menunggu tugas lama, dan menjaga guard UAC in-flight', async () => {
+    const urutan: string[] = [];
+    let selesaikanPertama: (() => void) | undefined;
+    let panggilKe = 0;
+
+    const { send, invoke } = buatHarnessIpc({
+      pindaiSemuaSampah: vi.fn(
+        (opsi) =>
+          new Promise<RingkasanScanSampah>((resolve) => {
+            panggilKe += 1;
+            const nomor = panggilKe;
+            urutan.push(`mulai-${nomor}`);
+            if (nomor === 1) {
+              opsi.onProgress?.({ tahap: 'aman-user', labelAktif: 'Temp', persen: 10 });
+              selesaikanPertama = () => {
+                urutan.push('selesai-1');
+                opsi.onProgress?.({ tahap: 'aman-user', labelAktif: 'Basi', persen: 99 });
+                resolve({
+                  kategori: [],
+                  browserAktif: [],
+                  totalByteSiapBersih: 0,
+                  waktuScanMs: 1,
+                  dibatalkan: Boolean(opsi.signal?.aborted),
+                });
+              };
+            } else {
+              resolve({
+                kategori: [],
+                browserAktif: [],
+                totalByteSiapBersih: 0,
+                waktuScanMs: 1,
+                dibatalkan: false,
+              });
+            }
+          }),
+      ),
+      mintaModeAdmin: vi.fn(
+        () =>
+          new Promise<HasilRelaunchAdmin>((resolve) => {
+            setTimeout(() => resolve({ status: 'dibatalkan', pesan: 'Batal' }), 20);
+          }),
+      ),
+    });
+
+    const j1 = invoke(CHANNEL_IPC.scanSampah);
+    await vi.waitFor(() => expect(selesaikanPertama).toBeDefined());
+    expect(send).toHaveBeenCalledWith(CHANNEL_IPC.progressScan, {
+      scope: 'cleaner',
+      tahap: 'aman-user',
+      labelAktif: 'Temp',
+      persen: 10,
+    });
+
+    // Memulai scan cleaner kedua membatalkan scan pertama dan menunggu cleanup selesai dulu
+    const j2 = invoke(CHANNEL_IPC.scanSampah);
+    await new Promise((r) => setTimeout(r, 15));
+    expect(urutan).toEqual(['mulai-1']);
+
+    selesaikanPertama?.();
+    await Promise.all([j1, j2]);
+    expect(urutan).toEqual(['mulai-1', 'selesai-1', 'mulai-2']);
+    expect(send).not.toHaveBeenCalledWith(
+      CHANNEL_IPC.progressScan,
+      expect.objectContaining({ labelAktif: 'Basi' }),
+    );
+
+    const harnessUac = buatHarnessIpc({
+      mintaModeAdmin: vi.fn(
+        () =>
+          new Promise<HasilRelaunchAdmin>((resolve) => {
+            setTimeout(() => resolve({ status: 'dibatalkan', pesan: 'Batal' }), 20);
+          }),
+      ),
+    });
+    const [r1, r2] = await Promise.all([
+      harnessUac.invoke(CHANNEL_IPC.mintaModeAdmin),
+      harnessUac.invoke(CHANNEL_IPC.mintaModeAdmin),
+    ]);
+    expect(r1).toEqual(r2);
+    expect(harnessUac.deps.mintaModeAdmin).toHaveBeenCalledTimes(1);
+    expect(harnessUac.deps.reacquireSingleInstanceLock).toHaveBeenCalledTimes(1);
   });
 });

@@ -608,4 +608,28 @@ describe('katalogSampah dan scannerSampah', () => {
     expect(fs.existsSync(path.join(proyekLuar, 'caches', 'build.bin'))).toBe(true);
     expect(fs.existsSync(path.join(kodeLuar, 'Cache', 'rahasia.bin'))).toBe(true);
   });
+
+  it('mendeduplikasi tempDir di bawah LocalAppData\\Temp (sesi RDP / nested alias) agar tidak dihitung dua kali', async () => {
+    const rootDir = buatTempDirUji('cleandows-temp-nested-');
+    const envBase = buatEnvFixture(rootDir);
+    const tempRdp = path.join(envBase.localAppData, 'Temp', 'session-2');
+    const envRdp: EnvPaths = {
+      ...envBase,
+      tempDir: tempRdp,
+    };
+
+    const byteFile = tulisFileUkuran(path.join(tempRdp, 'cache.tmp'), 1024);
+    const katalog = await bangunKatalogSampah(envRdp);
+    const userTemp = katalog.find((item) => item.id === 'user-temp');
+    expect(userTemp?.daftarPath).toHaveLength(1);
+
+    const hasilScan = await pindaiSemuaSampah({
+      isAdmin: false,
+      envPaths: envRdp,
+      deps: { runner: buatRunnerKosong() },
+    });
+    const hasilTemp = hasilScan.kategori.find((item) => item.id === 'user-temp');
+    expect(hasilTemp?.totalByte).toBe(byteFile);
+    expect(hasilTemp?.jumlahFile).toBe(1);
+  });
 });

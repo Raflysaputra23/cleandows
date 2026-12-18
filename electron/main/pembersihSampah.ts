@@ -19,9 +19,12 @@ import {
 } from './scannerSampah';
 import {
   ambilEnvPathsWindows,
+  apakahAdaIndukTautan,
   apakahDiDalamDirektoriAplikasi,
   apakahPathTerlarang,
   apakahTautanAtauReparse,
+  kanonisasiPathAman,
+  normalisasiPathWindows,
   validasiPathDiDalamRoot,
   type EnvPaths,
 } from './penjagaKeamananPath';
@@ -31,6 +34,7 @@ export const GRACE_PERIOD_TEMP_MS = 5 * 60 * 1000;
 export interface PembersihDeps {
   runner?: ExecFileRunner;
   lstat?: typeof fs.promises.lstat;
+  realpath?: typeof fs.promises.realpath;
   readdir?: typeof fs.promises.readdir;
   hapusFile?: (filePath: string) => Promise<void>;
   hapusFolderKosong?: (dirPath: string) => Promise<void>;
@@ -95,6 +99,39 @@ function deduplikasiKategoriIds(kategoriIds: KategoriSampahId[]): KategoriSampah
   return hasil;
 }
 
+async function apakahDirAmanDalamRoot(
+  targetDir: string,
+  realRoot: string,
+  envPaths: EnvPaths,
+  execPath: string,
+  lstatFn: typeof fs.promises.lstat,
+  realpathFn: typeof fs.promises.realpath,
+): Promise<boolean> {
+  try {
+    if (await apakahTautanAtauReparse(targetDir, { lstat: lstatFn })) {
+      return false;
+    }
+    const realTarget = await realpathFn(path.win32.resolve(targetDir));
+    const normTarget = normalisasiPathWindows(realTarget);
+    const normRoot = normalisasiPathWindows(realRoot);
+    if (!normTarget || !normRoot) {
+      return false;
+    }
+    if (normTarget !== normRoot && !validasiPathDiDalamRoot(realRoot, realTarget)) {
+      return false;
+    }
+    if (
+      apakahPathTerlarang(realTarget, envPaths) ||
+      apakahDiDalamDirektoriAplikasi(realTarget, execPath)
+    ) {
+      return false;
+    }
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 async function bersihkanDaftarPathAman(opsi: {
   definisi: DefinisiTargetKategori;
   envPaths: EnvPaths;
@@ -104,9 +141,11 @@ async function bersihkanDaftarPathAman(opsi: {
   deps?: PembersihDeps;
 }): Promise<StatistikBersihFolder> {
   const lstatFn = opsi.deps?.lstat ?? fs.promises.lstat;
+  const realpathFn = opsi.deps?.realpath ?? fs.promises.realpath;
   const readdirFn = opsi.deps?.readdir ?? fs.promises.readdir;
   const hapusFileFn = opsi.deps?.hapusFile ?? fs.promises.unlink;
   const hapusFolderKosongFn = opsi.deps?.hapusFolderKosong ?? fs.promises.rmdir;
+  const execPathKanonik = await kanonisasiPathAman(opsi.execPath, realpathFn);
 
   const hanyaPolaFile = opsi.definisi.jenis === 'pola-file';
   const berlakuGracePeriod = KATEGORI_GRACE_PERIOD.has(opsi.definisi.id);
@@ -121,19 +160,31 @@ async function bersihkanDaftarPathAman(opsi: {
       break;
     }
 
+    const pathRootResolved = path.win32.resolve(rootPath);
     if (
-      apakahPathTerlarang(rootPath, opsi.envPaths) ||
-      apakahDiDalamDirektoriAplikasi(rootPath, opsi.execPath)
+      apakahPathTerlarang(pathRootResolved, opsi.envPaths) ||
+      apakahDiDalamDirektoriAplikasi(pathRootResolved, execPathKanonik)
     ) {
       continue;
     }
 
+    let realRoot: string;
     try {
-      if (await apakahTautanAtauReparse(rootPath, { lstat: lstatFn })) {
+      if (
+        (await apakahTautanAtauReparse(pathRootResolved, { lstat: lstatFn })) ||
+        (await apakahAdaIndukTautan(pathRootResolved, lstatFn))
+      ) {
         continue;
       }
-      const statsRoot = await lstatFn(path.win32.resolve(rootPath));
+      const statsRoot = await lstatFn(pathRootResolved);
       if (!statsRoot.isDirectory()) {
+        continue;
+      }
+      realRoot = await realpathFn(pathRootResolved);
+      if (
+        apakahPathTerlarang(realRoot, opsi.envPaths) ||
+        apakahDiDalamDirektoriAplikasi(realRoot, execPathKanonik)
+      ) {
         continue;
       }
     } catch {
@@ -141,7 +192,7 @@ async function bersihkanDaftarPathAman(opsi: {
     }
 
     // Traversal post-order iteratif agar subfolder kosong terhapus tanpa pernah menghapus folder root
-    const tumpukan: FrameFolder[] = [{ pathDir: rootPath, sudahEkspansi: false }];
+    const tumpukan: FrameFolder[] = [{ pathDir: pathRootResolved, sudahEkspansi: false }];
 
     while (tumpukan.length > 0) {
       if (opsi.signal?.aborted) {
@@ -155,20 +206,44 @@ async function bersihkanDaftarPathAman(opsi: {
 
       if (frame.sudahEkspansi) {
         if (
-          !validasiPathDiDalamRoot(rootPath, frame.pathDir) ||
+          !validasiPathDiDalamRoot(pathRootResolved, frame.pathDir) ||
           apakahPathTerlarang(frame.pathDir, opsi.envPaths) ||
-          apakahDiDalamDirektoriAplikasi(frame.pathDir, opsi.execPath)
+          apakahDiDalamDirektoriAplikasi(frame.pathDir, execPathKanonik)
         ) {
           continue;
         }
         try {
-          if (await apakahTautanAtauReparse(frame.pathDir, { lstat: lstatFn })) {
+          if (
+            !(await apakahDirAmanDalamRoot(
+              frame.pathDir,
+              realRoot,
+              opsi.envPaths,
+              execPathKanonik,
+              lstatFn,
+              realpathFn,
+            ))
+          ) {
             continue;
           }
           await hapusFolderKosongFn(path.win32.resolve(frame.pathDir));
         } catch {
           // Abaikan subfolder yang belum kosong atau masih terkunci
         }
+        continue;
+      }
+
+      // Verifikasi ulang sebelum readdir untuk menutup celah TOCTOU penggantian junction
+      if (
+        !(await apakahDirAmanDalamRoot(
+          frame.pathDir,
+          realRoot,
+          opsi.envPaths,
+          execPathKanonik,
+          lstatFn,
+          realpathFn,
+        ))
+      ) {
+        jumlahDilewati += 1;
         continue;
       }
 
@@ -182,7 +257,7 @@ async function bersihkanDaftarPathAman(opsi: {
         continue;
       }
 
-      if (validasiPathDiDalamRoot(rootPath, frame.pathDir)) {
+      if (validasiPathDiDalamRoot(pathRootResolved, frame.pathDir)) {
         tumpukan.push({ pathDir: frame.pathDir, sudahEkspansi: true });
       }
 
@@ -198,13 +273,13 @@ async function bersihkanDaftarPathAman(opsi: {
 
         const fullPath = path.win32.join(frame.pathDir, entri.name);
         if (
-          !validasiPathDiDalamRoot(rootPath, fullPath) ||
+          !validasiPathDiDalamRoot(pathRootResolved, fullPath) ||
           apakahPathTerlarang(fullPath, opsi.envPaths)
         ) {
           continue;
         }
 
-        if (apakahDiDalamDirektoriAplikasi(fullPath, opsi.execPath)) {
+        if (apakahDiDalamDirektoriAplikasi(fullPath, execPathKanonik)) {
           jumlahDilewati += 1;
           continue;
         }
@@ -278,6 +353,27 @@ async function bersihkanDaftarPathAman(opsi: {
         }
 
         try {
+          const indukFileAman = await apakahDirAmanDalamRoot(
+            path.win32.dirname(pathSiapCek),
+            realRoot,
+            opsi.envPaths,
+            execPathKanonik,
+            lstatFn,
+            realpathFn,
+          );
+          if (!indukFileAman) {
+            jumlahDilewati += 1;
+            continue;
+          }
+          const realFile = await realpathFn(pathSiapCek);
+          if (
+            !validasiPathDiDalamRoot(realRoot, realFile) ||
+            apakahPathTerlarang(realFile, opsi.envPaths) ||
+            apakahDiDalamDirektoriAplikasi(realFile, execPathKanonik)
+          ) {
+            jumlahDilewati += 1;
+            continue;
+          }
           await hapusFileFn(pathSiapCek);
           berhasilByte += stats.size;
           jumlahDihapus += 1;
@@ -329,6 +425,9 @@ async function bersihkanWindowsUpdate(opsi: {
     const status = await jalankanPowershellTeks(SKRIP_STATUS_WUAUSERV, {
       runner: opsi.deps?.runner,
     });
+    if (opsi.signal?.aborted) {
+      return hasil;
+    }
     if (status.trim().toLowerCase() === 'running') {
       wuauservPerluDijalankanUlang = true;
       await jalankanPowershellTeks(SKRIP_STOP_WUAUSERV, {
@@ -377,6 +476,15 @@ async function prosesSatuKategori(opsi: {
 
   if (definisi.jenis === 'recycle-bin') {
     const sebelum = await bacaUkuranRecycleBin({ runner: opsi.deps?.runner });
+    if (opsi.signal?.aborted) {
+      return {
+        id: definisi.id,
+        nama: definisi.nama,
+        berhasilByte: 0,
+        jumlahDihapus: 0,
+        jumlahDilewati: 0,
+      };
+    }
     try {
       await jalankanPowershellTeks(SKRIP_RECYCLE_BIN, {
         runner: opsi.deps?.runner,
@@ -403,7 +511,7 @@ async function prosesSatuKategori(opsi: {
       nama: definisi.nama,
       berhasilByte,
       jumlahDihapus,
-      jumlahDilewati: 0,
+      jumlahDilewati: sesudah && sesudah.jumlahFile > 0 ? sesudah.jumlahFile : 0,
     };
   }
 
@@ -422,6 +530,16 @@ async function prosesSatuKategori(opsi: {
         deps: opsi.deps,
       }),
     ]);
+
+    if (opsi.signal?.aborted) {
+      return {
+        id: definisi.id,
+        nama: definisi.nama,
+        berhasilByte: 0,
+        jumlahDihapus: 0,
+        jumlahDilewati: 0,
+      };
+    }
 
     let pesanErrorPs: string | undefined;
     try {
@@ -506,7 +624,10 @@ export async function bersihkanKategoriTerpilih(opsi: {
   deps?: PembersihDeps;
 }): Promise<RingkasanBersihSampah> {
   const envPaths = opsi.envPaths ?? ambilEnvPathsWindows();
-  const execPath = opsi.execPath ?? process.execPath;
+  const execPath = await kanonisasiPathAman(
+    opsi.execPath ?? process.execPath,
+    opsi.deps?.realpath,
+  );
   const sekarangMs = opsi.sekarangMs ?? Date.now();
 
   const hasilPerKategori: HasilBersihKategori[] = [];

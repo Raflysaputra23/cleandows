@@ -272,7 +272,9 @@ function validasiPayloadStartup(raw: unknown): {
 
 export function daftarHandlerIpc(ipcMain: IpcMainLike, deps: IpcServices): void {
   const controllerPerScope = new Map<ScopeOperasi, AbortController>();
+  const promisePerScope = new Map<ScopeOperasi, Promise<unknown>>();
   let cacheStatusAdmin: StatusModeAdmin | null = null;
+  let janjiModeAdminAktif: Promise<HasilRelaunchAdmin> | null = null;
 
   const ambilStatusAdmin = async (): Promise<StatusModeAdmin> => {
     if (!cacheStatusAdmin) {
@@ -281,12 +283,15 @@ export function daftarHandlerIpc(ipcMain: IpcMainLike, deps: IpcServices): void 
     return cacheStatusAdmin;
   };
 
-  // Pisahkan controller per fitur agar pembatalan di satu halaman tidak memutus halaman lain
+  // Pisahkan controller per fitur dan tunggu tugas lama selesai agar cleanup tidak tumpang tindih
   const jalankanDenganAbort = async <T>(
     scope: ScopeOperasi,
     tugas: (controller: AbortController) => Promise<T>,
   ): Promise<T> => {
-    controllerPerScope.get(scope)?.abort();
+    const controllerLama = controllerPerScope.get(scope);
+    const janjiLama = promisePerScope.get(scope);
+    controllerLama?.abort();
+
     const controller = new AbortController();
     controllerPerScope.set(scope, controller);
 
@@ -300,12 +305,24 @@ export function daftarHandlerIpc(ipcMain: IpcMainLike, deps: IpcServices): void 
       }
     }
 
-    try {
+    const eksekusi = (async () => {
+      if (janjiLama) {
+        await janjiLama.catch(() => {});
+      }
       return await tugas(controller);
+    })();
+
+    promisePerScope.set(scope, eksekusi);
+
+    try {
+      return await eksekusi;
     } finally {
       signalAplikasi?.removeEventListener('abort', tanganiTutupAplikasi);
       if (controllerPerScope.get(scope) === controller) {
         controllerPerScope.delete(scope);
+      }
+      if (promisePerScope.get(scope) === eksekusi) {
+        promisePerScope.delete(scope);
       }
     }
   };
@@ -335,16 +352,26 @@ export function daftarHandlerIpc(ipcMain: IpcMainLike, deps: IpcServices): void 
   };
 
   ipcMain.handle(CHANNEL_IPC.mintaModeAdmin, async (): Promise<HasilRelaunchAdmin> => {
-    try {
-      const hasil = await deps.mintaModeAdmin();
-      if (hasil.status !== 'diluncurkan') {
-        ambilUlangLock();
-      }
-      return hasil;
-    } catch (err) {
-      ambilUlangLock();
-      throw err;
+    if (janjiModeAdminAktif) {
+      return janjiModeAdminAktif;
     }
+
+    janjiModeAdminAktif = (async () => {
+      try {
+        const hasil = await deps.mintaModeAdmin();
+        if (hasil.status !== 'diluncurkan') {
+          ambilUlangLock();
+        }
+        return hasil;
+      } catch (err) {
+        ambilUlangLock();
+        throw err;
+      } finally {
+        janjiModeAdminAktif = null;
+      }
+    })();
+
+    return janjiModeAdminAktif;
   });
 
   ipcMain.handle(CHANNEL_IPC.batalkanOperasi, async (_event, rawScope?: unknown): Promise<void> => {
@@ -366,7 +393,11 @@ export function daftarHandlerIpc(ipcMain: IpcMainLike, deps: IpcServices): void 
       return deps.pindaiSemuaSampah({
         isAdmin: statusAdmin.isAdmin,
         signal: controller.signal,
-        onProgress: (progress) => kirimProgress(event, CHANNEL_IPC.progressScan, progress),
+        onProgress: (progress) => {
+          if (!controller.signal.aborted) {
+            kirimProgress(event, CHANNEL_IPC.progressScan, { ...progress, scope: 'cleaner' });
+          }
+        },
       });
     });
   });
@@ -381,7 +412,11 @@ export function daftarHandlerIpc(ipcMain: IpcMainLike, deps: IpcServices): void 
           kategoriIds,
           isAdmin: statusAdmin.isAdmin,
           signal: controller.signal,
-          onProgress: (progress) => kirimProgress(event, CHANNEL_IPC.progressBersih, progress),
+          onProgress: (progress) => {
+            if (!controller.signal.aborted) {
+              kirimProgress(event, CHANNEL_IPC.progressBersih, { ...progress, scope: 'cleaner' });
+            }
+          },
         });
       });
     },
@@ -404,8 +439,11 @@ export function daftarHandlerIpc(ipcMain: IpcMainLike, deps: IpcServices): void 
           const totalTerpakaiDriveByte =
             infoDrive && infoDrive.terpakaiByte > 0 ? infoDrive.terpakaiByte : undefined;
 
-          const onProgress = (progress: ProgressScan) =>
-            kirimProgress(event, CHANNEL_IPC.progressScan, progress);
+          const onProgress = (progress: ProgressScan) => {
+            if (!controller.signal.aborted) {
+              kirimProgress(event, CHANNEL_IPC.progressScan, { ...progress, scope: 'detektif' });
+            }
+          };
 
           const pohonRoot = await deps.pindaiPohonStorage({
             rootPath: driveRoot,

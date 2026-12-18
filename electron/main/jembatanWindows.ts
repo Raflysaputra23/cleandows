@@ -1,10 +1,16 @@
 import { execFile } from 'node:child_process';
+import path from 'node:path';
 import { promisify } from 'node:util';
 
 const execFileAsync = promisify(execFile);
 
 const TIMEOUT_DEFAULT_MS = 30_000;
 const MAX_BUFFER_DEFAULT_BYTE = 16 * 1024 * 1024;
+
+export function ambilPathPowershell(env: NodeJS.ProcessEnv = process.env): string {
+  const akarWindows = env.SystemRoot?.trim() || env.WINDIR?.trim() || 'C:\\Windows';
+  return path.win32.join(akarWindows, 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe');
+}
 
 export type ExecFileRunner = (
   file: string,
@@ -42,7 +48,7 @@ export async function jalankanPowershellTeks(
   const runner = opsi?.runner ?? runnerBawaan;
   const encoded = encodePerintahPowershell(script);
   const { stdout } = await runner(
-    'powershell.exe',
+    ambilPathPowershell(),
     ['-NoProfile', '-NonInteractive', '-EncodedCommand', encoded],
     {
       timeout: opsi?.timeoutMs ?? TIMEOUT_DEFAULT_MS,
@@ -53,9 +59,52 @@ export async function jalankanPowershellTeks(
   return stdout.replace(/^\uFEFF/, '').trim();
 }
 
-// Hapus command line powershell.exe dan payload Base64 agar tidak bocor ke pesan error UI
-export function sanitasiTeksErrorPowershell(teks: string): string {
+function dekodeEntitasXml(teks: string): string {
   return teks
+    .replace(/_x000D__x000A_/gi, '\n')
+    .replace(/_x000D_|_x000A_/gi, '\n')
+    .replace(/_x0009_/gi, '\t')
+    .replace(/&lt;/g, '<')
+    .replace(/&gt;/g, '>')
+    .replace(/&quot;/g, '"')
+    .replace(/&apos;/g, "'")
+    .replace(/&amp;/g, '&');
+}
+
+function ekstrakPesanClixml(teks: string): string {
+  if (!teks.includes('#< CLIXML') && !teks.includes('<Objs ')) {
+    return teks;
+  }
+
+  const daftarError: string[] = [];
+  const regexError = /<S S="Error">([\s\S]*?)<\/S>/gi;
+  for (const cocok of teks.matchAll(regexError)) {
+    const teksNode = dekodeEntitasXml(cocok[1]);
+    for (const baris of teksNode.split(/\r?\n/)) {
+      const bersih = baris.trim();
+      if (
+        !bersih ||
+        /^At line:\d+/i.test(bersih) ||
+        /^\+\s/.test(bersih) ||
+        /^(CategoryInfo|FullyQualifiedErrorId)\s*:/i.test(bersih)
+      ) {
+        continue;
+      }
+      daftarError.push(bersih);
+    }
+  }
+
+  if (daftarError.length > 0) {
+    return daftarError.join(' ');
+  }
+
+  return teks.replace(/#< CLIXML[\s\S]*?<\/Objs>/gi, '').trim();
+}
+
+// Hapus command line powershell.exe, CLIXML mentah, dan payload Base64 agar tidak bocor ke UI
+export function sanitasiTeksErrorPowershell(teks: string): string {
+  const tanpaClixml = ekstrakPesanClixml(teks);
+  return tanpaClixml
     .split(/\r?\n/)
     .map((baris) =>
       baris

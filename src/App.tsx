@@ -35,6 +35,7 @@ export default function App() {
   const [tabAktif, setTabAktif] = useState<TabAplikasi>('cleaner');
   const [tema, setTema] = useState<TemaAplikasi>(() => bacaTemaAwal());
   const [statusAwal, setStatusAwal] = useState<StatusAwalAplikasi | null>(null);
+  const [sedangMuatAwal, setSedangMuatAwal] = useState(true);
   const [sedangMintaAdmin, setSedangMintaAdmin] = useState(false);
   const [pesanAdmin, setPesanAdmin] = useState<string | null>(null);
 
@@ -48,11 +49,14 @@ export default function App() {
   }, [tema]);
 
   const muatStatusAwal = useCallback(async () => {
+    setSedangMuatAwal(true);
     try {
       const hasil = await window.cleandowsApi.ambilStatusAwal();
       setStatusAwal(hasil);
     } catch {
-      // Biarkan topbar tetap stabil jika IPC gagal sementara
+      // Biarkan topbar menampilkan status fallback bila IPC gagal sementara
+    } finally {
+      setSedangMuatAwal(false);
     }
   }, []);
 
@@ -131,13 +135,28 @@ export default function App() {
                 </div>
               </div>
             </div>
-          ) : (
+          ) : sedangMuatAwal ? (
             <div className="rounded-xl border border-garis bg-latar/60 px-3 py-1.5 text-xs text-sekunder">
               Memuat kapasitas Drive C...
             </div>
+          ) : (
+            <div className="flex items-center gap-2 rounded-xl border border-garis bg-latar/60 px-3 py-1.5 text-xs text-sekunder">
+              <span>Kapasitas Drive C tidak tersedia</span>
+              <button
+                type="button"
+                onClick={() => void muatStatusAwal()}
+                className="rounded-md border border-garis bg-permukaan px-2 py-0.5 text-[11px] font-medium text-utama transition hover:bg-permukaan-2"
+              >
+                Muat Ulang
+              </button>
+            </div>
           )}
 
-          {isAdmin ? (
+          {sedangMuatAwal && !statusAwal ? (
+            <span className="inline-flex items-center gap-1.5 rounded-full bg-permukaan-2 px-3 py-1 text-xs font-semibold text-sekunder">
+              Memeriksa mode...
+            </span>
+          ) : isAdmin ? (
             <span className="inline-flex items-center gap-1.5 rounded-full bg-aksen-emerald/15 px-3 py-1 text-xs font-semibold text-aksen-emerald">
               <Shield className="h-3.5 w-3.5" />
               Mode Admin

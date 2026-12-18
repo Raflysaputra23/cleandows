@@ -149,7 +149,10 @@ export async function mintaModeAdmin(deps: {
   deps.releaseSingleInstanceLock();
 
   try {
-    await jalankanPowershellTeks(skrip, { runner: deps.runner });
+    await jalankanPowershellTeks(skrip, {
+      timeoutMs: 130_000,
+      runner: deps.runner,
+    });
     deps.quit();
     return {
       status: 'diluncurkan',

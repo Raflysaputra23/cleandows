@@ -56,23 +56,26 @@ function formatTanggalUbah(ms: number): string {
 function hapusNodeDariPohon(
   node: NodeStorage,
   targetPath: string,
-): { nodeBaru: NodeStorage; terhapusByte: number } {
+): { nodeBaru: NodeStorage; terhapusByte: number; ditemukan: boolean } {
   if (!node.anak || node.anak.length === 0) {
-    return { nodeBaru: node, terhapusByte: 0 };
+    return { nodeBaru: node, terhapusByte: 0, ditemukan: false };
   }
 
   let terhapusByte = 0;
+  let ditemukan = false;
   const anakBaru: NodeStorage[] = [];
 
   for (const anak of node.anak) {
     if (!anak.apakahFolder && samakanPathWindows(anak.path, targetPath)) {
       terhapusByte += anak.ukuranByte;
+      ditemukan = true;
       continue;
     }
 
     if (anak.apakahFolder) {
       const hasilSub = hapusNodeDariPohon(anak, targetPath);
-      if (hasilSub.terhapusByte > 0) {
+      if (hasilSub.ditemukan) {
+        ditemukan = true;
         terhapusByte += hasilSub.terhapusByte;
       }
       anakBaru.push(hasilSub.nodeBaru);
@@ -81,8 +84,8 @@ function hapusNodeDariPohon(
     }
   }
 
-  if (terhapusByte === 0) {
-    return { nodeBaru: node, terhapusByte: 0 };
+  if (!ditemukan) {
+    return { nodeBaru: node, terhapusByte: 0, ditemukan: false };
   }
 
   anakBaru.sort((a, b) => b.ukuranByte - a.ukuranByte);
@@ -94,6 +97,7 @@ function hapusNodeDariPohon(
       anak: anakBaru,
     },
     terhapusByte,
+    ditemukan: true,
   };
 }
 
@@ -175,7 +179,7 @@ export function HalamanDetektifStorage({
 
   useEffect(() => {
     const lepasProgress = window.cleandowsApi.onProgressScan((progress) => {
-      if (!sedangScanRef.current) {
+      if (!sedangScanRef.current || (progress.scope && progress.scope !== 'detektif')) {
         return;
       }
       setProgressAktif(progress);

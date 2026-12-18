@@ -1035,7 +1035,9 @@ export async function pindaiPohonStorage(opsi: {
   };
 
   const hasilRoot = await pindaiFolder(namaRoot, rootSiap);
-  laporProgress(rootSiap, true, true);
+  if (!opsi.signal?.aborted) {
+    laporProgress(rootSiap, true, true);
+  }
   return hasilRoot;
 }
 

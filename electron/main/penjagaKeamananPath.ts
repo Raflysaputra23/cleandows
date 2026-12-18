@@ -361,9 +361,9 @@ export function apakahDiDalamDirektoriAplikasi(targetPath: string, execPath: str
   return apakahSamaAtauDiDalam(dirAplikasi, targetNorm);
 }
 
-async function apakahAdaIndukTautan(
+export async function apakahAdaIndukTautan(
   pathTerbaca: string,
-  lstatFn: typeof fs.promises.lstat,
+  lstatFn: typeof fs.promises.lstat = fs.promises.lstat,
 ): Promise<boolean> {
   let saatIni = path.win32.dirname(pathTerbaca);
   while (true) {
@@ -376,6 +376,18 @@ async function apakahAdaIndukTautan(
       return false;
     }
     saatIni = indukBerikutnya;
+  }
+}
+
+export async function kanonisasiPathAman(
+  targetPath: string,
+  realpathFn: typeof fs.promises.realpath = fs.promises.realpath,
+): Promise<string> {
+  const tersolusi = path.win32.resolve(targetPath);
+  try {
+    return await realpathFn(tersolusi);
+  } catch {
+    return tersolusi;
   }
 }
 

@@ -75,6 +75,7 @@ export interface RingkasanScanSampah {
 }
 
 export interface ProgressScan {
+  scope?: ScopeOperasi;
   tahap: string;
   labelAktif: string;
   persen?: number;

@@ -115,9 +115,13 @@ function buatJendelaUtama(devServerUrl: string | undefined): BrowserWindow {
   });
 
   if (!app.isPackaged && devServerUrl) {
-    void jendela.loadURL(devServerUrl);
+    void jendela.loadURL(devServerUrl).catch((err) => {
+      console.error('Gagal memuat URL server pengembangan:', err);
+    });
   } else {
-    void jendela.loadFile(pathHtmlLokal);
+    void jendela.loadFile(pathHtmlLokal).catch((err) => {
+      console.error('Gagal memuat berkas antarmuka utama:', err);
+    });
   }
 
   return jendela;
@@ -148,34 +152,39 @@ if (!dapatLock) {
     app.quit();
   });
 
-  void app.whenReady().then(() => {
-    daftarHandlerIpc(ipcMain, {
-      cekStatusAdmin: () => cekStatusAdmin(),
-      mintaModeAdmin: () =>
-        mintaModeAdmin({
-          isPackaged: app.isPackaged,
-          execPath: process.execPath,
-          appPath: app.getAppPath(),
-          devServerUrl,
-          releaseSingleInstanceLock: () => app.releaseSingleInstanceLock(),
-          quit: () => app.quit(),
-        }),
-      reacquireSingleInstanceLock: () => app.requestSingleInstanceLock(),
-      ambilSelfPids,
-      signalAplikasi: batalAplikasi.signal,
-      pindaiSemuaSampah: (opsi) => pindaiSemuaSampah(opsi),
-      bersihkanKategoriTerpilih: (opsi) => bersihkanKategoriTerpilih(opsi),
-      daftarDriveLokal: () => daftarDriveLokal(),
-      pindaiBiangKerokUmum: (opsi) => pindaiBiangKerokUmum(opsi),
-      pindaiPohonStorage: (opsi) => pindaiPohonStorage(opsi),
-      bukaItemDiExplorer: (targetPath) => bukaItemDiExplorer(targetPath),
-      pindahItemKeRecycleBin: (targetPath) => pindahItemKeRecycleBin(targetPath),
-      ambilSnapshotRam: (opsi) => ambilSnapshotRam(opsi),
-      tutupAplikasiAman: (opsi) => tutupAplikasiAman(opsi),
-      daftarAplikasiStartup: (opsi) => daftarAplikasiStartup(opsi),
-      ubahStatusStartup: (opsi) => ubahStatusStartup(opsi),
-    });
+  void app
+    .whenReady()
+    .then(() => {
+      daftarHandlerIpc(ipcMain, {
+        cekStatusAdmin: () => cekStatusAdmin(),
+        mintaModeAdmin: () =>
+          mintaModeAdmin({
+            isPackaged: app.isPackaged,
+            execPath: process.execPath,
+            appPath: app.getAppPath(),
+            devServerUrl,
+            releaseSingleInstanceLock: () => app.releaseSingleInstanceLock(),
+            quit: () => app.quit(),
+          }),
+        reacquireSingleInstanceLock: () => app.requestSingleInstanceLock(),
+        ambilSelfPids,
+        signalAplikasi: batalAplikasi.signal,
+        pindaiSemuaSampah: (opsi) => pindaiSemuaSampah(opsi),
+        bersihkanKategoriTerpilih: (opsi) => bersihkanKategoriTerpilih(opsi),
+        daftarDriveLokal: () => daftarDriveLokal(),
+        pindaiBiangKerokUmum: (opsi) => pindaiBiangKerokUmum(opsi),
+        pindaiPohonStorage: (opsi) => pindaiPohonStorage(opsi),
+        bukaItemDiExplorer: (targetPath) => bukaItemDiExplorer(targetPath),
+        pindahItemKeRecycleBin: (targetPath) => pindahItemKeRecycleBin(targetPath),
+        ambilSnapshotRam: (opsi) => ambilSnapshotRam(opsi),
+        tutupAplikasiAman: (opsi) => tutupAplikasiAman(opsi),
+        daftarAplikasiStartup: (opsi) => daftarAplikasiStartup(opsi),
+        ubahStatusStartup: (opsi) => ubahStatusStartup(opsi),
+      });
 
-    jendelaUtama = buatJendelaUtama(devServerUrl);
-  });
+      jendelaUtama = buatJendelaUtama(devServerUrl);
+    })
+    .catch((err) => {
+      console.error('Gagal menyiapkan aplikasi Cleandows:', err);
+    });
 }

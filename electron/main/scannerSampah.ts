@@ -14,15 +14,20 @@ import {
 import { bangunKatalogSampah, type DefinisiTargetKategori } from './katalogSampah';
 import {
   ambilEnvPathsWindows,
+  apakahAdaIndukTautan,
   apakahDiDalamDirektoriAplikasi,
   apakahPathTerlarang,
   apakahTautanAtauReparse,
+  kanonisasiPathAman,
+  normalisasiPathWindows,
+  validasiPathDiDalamRoot,
   type EnvPaths,
 } from './penjagaKeamananPath';
 
 export interface ScannerDeps {
   runner?: ExecFileRunner;
   lstat?: typeof fs.promises.lstat;
+  realpath?: typeof fs.promises.realpath;
   readdir?: typeof fs.promises.readdir;
 }
 
@@ -222,7 +227,9 @@ export async function pindaiDaftarPathAman(opsi: {
   deps?: ScannerDeps;
 }): Promise<StatistikPindai> {
   const lstatFn = opsi.deps?.lstat ?? fs.promises.lstat;
+  const realpathFn = opsi.deps?.realpath ?? fs.promises.realpath;
   const readdirFn = opsi.deps?.readdir ?? fs.promises.readdir;
+  const execPathKanonik = await kanonisasiPathAman(opsi.execPath, realpathFn);
   const hanyaPolaFile = opsi.definisi.jenis === 'pola-file';
   const sampelTerbesar: SampelFile[] = [];
   let totalByte = 0;
@@ -232,19 +239,31 @@ export async function pindaiDaftarPathAman(opsi: {
     if (opsi.signal?.aborted) {
       return { totalByte, jumlahFile, sampelTerbesar, dibatalkan: true };
     }
+    const pathRootResolved = path.win32.resolve(rootPath);
     if (
-      apakahPathTerlarang(rootPath, opsi.envPaths) ||
-      apakahDiDalamDirektoriAplikasi(rootPath, opsi.execPath)
+      apakahPathTerlarang(pathRootResolved, opsi.envPaths) ||
+      apakahDiDalamDirektoriAplikasi(pathRootResolved, execPathKanonik)
     ) {
       continue;
     }
 
+    let realRoot: string;
     try {
-      if (await apakahTautanAtauReparse(rootPath, { lstat: lstatFn })) {
+      if (
+        (await apakahTautanAtauReparse(pathRootResolved, { lstat: lstatFn })) ||
+        (await apakahAdaIndukTautan(pathRootResolved, lstatFn))
+      ) {
         continue;
       }
-      const statsRoot = await lstatFn(path.win32.resolve(rootPath));
+      const statsRoot = await lstatFn(pathRootResolved);
       if (!statsRoot.isDirectory()) {
+        continue;
+      }
+      realRoot = await realpathFn(pathRootResolved);
+      if (
+        apakahPathTerlarang(realRoot, opsi.envPaths) ||
+        apakahDiDalamDirektoriAplikasi(realRoot, execPathKanonik)
+      ) {
         continue;
       }
     } catch {
@@ -252,7 +271,7 @@ export async function pindaiDaftarPathAman(opsi: {
     }
 
     // Traversal iteratif agar pohon folder cache yang dalam tidak membebani call stack
-    const tumpukanDir: string[] = [rootPath];
+    const tumpukanDir: string[] = [pathRootResolved];
 
     while (tumpukanDir.length > 0) {
       if (opsi.signal?.aborted) {
@@ -261,6 +280,26 @@ export async function pindaiDaftarPathAman(opsi: {
 
       const dirSaatIni = tumpukanDir.pop();
       if (!dirSaatIni) {
+        continue;
+      }
+
+      try {
+        if (await apakahTautanAtauReparse(dirSaatIni, { lstat: lstatFn })) {
+          continue;
+        }
+        const realDir = await realpathFn(path.win32.resolve(dirSaatIni));
+        const normDir = normalisasiPathWindows(realDir);
+        const normRoot = normalisasiPathWindows(realRoot);
+        if (
+          !normDir ||
+          !normRoot ||
+          (normDir !== normRoot && !validasiPathDiDalamRoot(realRoot, realDir)) ||
+          apakahPathTerlarang(realDir, opsi.envPaths) ||
+          apakahDiDalamDirektoriAplikasi(realDir, execPathKanonik)
+        ) {
+          continue;
+        }
+      } catch {
         continue;
       }
 
@@ -282,7 +321,7 @@ export async function pindaiDaftarPathAman(opsi: {
         const fullPath = path.win32.join(dirSaatIni, entri.name);
         if (
           apakahPathTerlarang(fullPath, opsi.envPaths) ||
-          apakahDiDalamDirektoriAplikasi(fullPath, opsi.execPath)
+          apakahDiDalamDirektoriAplikasi(fullPath, execPathKanonik)
         ) {
           continue;
         }
@@ -360,7 +399,10 @@ export async function pindaiSemuaSampah(opsi: {
 }): Promise<RingkasanScanSampah> {
   const mulaiMs = performance.now();
   const envPaths = opsi.envPaths ?? ambilEnvPathsWindows();
-  const execPath = opsi.execPath ?? process.execPath;
+  const execPath = await kanonisasiPathAman(
+    opsi.execPath ?? process.execPath,
+    opsi.deps?.realpath,
+  );
 
   if (opsi.signal?.aborted) {
     return {

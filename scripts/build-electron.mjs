@@ -2,13 +2,15 @@ import { build } from 'esbuild';
 import { mkdirSync } from 'node:fs';
 import path from 'node:path';
 
+const modeDev = process.env.CLEANDOWS_DEV === '1';
+
 const opsiBuildUmum = {
   bundle: true,
   platform: 'node',
   format: 'cjs',
   target: 'node22',
   external: ['electron'],
-  sourcemap: true,
+  sourcemap: modeDev,
 };
 
 async function jalankanBuildElectron() {
