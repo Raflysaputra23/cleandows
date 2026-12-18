@@ -1,11 +1,11 @@
 @import "tailwindcss";
 
 :root {
-  --warna-latar: #0b1120;
-  --warna-permukaan: #111827;
-  --warna-permukaan-2: #1e293b;
-  --warna-border: #263244;
-  --warna-teks: #f1f5f9;
+  --warna-latar: #070d19;
+  --warna-permukaan: #0f172a;
+  --warna-permukaan-2: #182338;
+  --warna-border: #24324a;
+  --warna-teks: #f8fafc;
   --warna-teks-sekunder: #94a3b8;
   --aksen-biru: #3b82f6;
   --aksen-emerald: #10b981;
@@ -17,7 +17,7 @@
 [data-tema="terang"] {
   --warna-latar: #f1f5f9;
   --warna-permukaan: #ffffff;
-  --warna-permukaan-2: #e2e8f0;
+  --warna-permukaan-2: #e8eef6;
   --warna-border: #cbd5e1;
   --warna-teks: #0f172a;
   --warna-teks-sekunder: #475569;
@@ -39,6 +39,8 @@
   --color-aksen-emerald: var(--aksen-emerald);
   --color-aksen-amber: var(--aksen-amber);
   --color-aksen-merah: var(--aksen-merah);
+  --font-judul: "Space Grotesk", system-ui, -apple-system, sans-serif;
+  --font-isi: "Poppins", system-ui, -apple-system, sans-serif;
 }
 
 html,
@@ -48,8 +50,33 @@ body,
   margin: 0;
   background-color: var(--warna-latar);
   color: var(--warna-teks);
-  font-family: "Segoe UI", system-ui, -apple-system, sans-serif;
+  font-family: var(--font-isi);
   -webkit-font-smoothing: antialiased;
+}
+
+h1,
+h2,
+h3 {
+  font-family: var(--font-judul);
+  letter-spacing: -0.015em;
+}
+
+::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+::-webkit-scrollbar-thumb {
+  background-color: var(--warna-border);
+  border-radius: 9999px;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background-color: var(--warna-teks-sekunder);
 }
 
 @keyframes cleandows-indeterminate {
@@ -64,4 +91,17 @@ body,
 .cleandows-bar-indeterminate {
   width: 30%;
   animation: cleandows-indeterminate 1.4s ease-in-out infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .cleandows-bar-indeterminate,
+  .animate-spin,
+  .animate-pulse {
+    animation: none !important;
+  }
+
+  * {
+    scroll-behavior: auto !important;
+    transition-duration: 0.01ms !important;
+  }
 }

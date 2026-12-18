@@ -5,6 +5,7 @@ import {
   HardDrive,
   Info,
   Moon,
+  RefreshCw,
   Shield,
   ShieldAlert,
   Sparkles,
@@ -99,26 +100,26 @@ export default function App() {
 
   return (
     <div className="flex h-screen flex-col bg-latar text-utama">
-      <header className="flex shrink-0 flex-wrap items-center justify-between gap-4 border-b border-garis bg-permukaan px-5 py-3">
+      <header className="flex shrink-0 flex-wrap items-center justify-between gap-4 border-b border-garis bg-permukaan/95 px-5 py-3 shadow-xs">
         <div className="flex items-center gap-3">
-          <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-aksen-biru text-white shadow-xs">
-            <Sparkles className="h-5 w-5" />
+          <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-gradient-to-br from-aksen-biru to-blue-600 text-white shadow-sm ring-1 ring-white/15">
+            <Sparkles className="h-5 w-5" aria-hidden="true" />
           </div>
           <div>
-            <span className="text-base font-bold tracking-tight text-utama">
+            <span className="font-judul text-base font-bold tracking-tight text-utama">
               Cleandows
             </span>
-            <p className="text-[11px] text-sekunder">Pembersih Windows Aman</p>
+            <p className="font-judul text-xs font-medium text-sekunder">Pembersih Windows Aman</p>
           </div>
         </div>
 
         <div className="flex flex-wrap items-center gap-3">
           {driveC ? (
-            <div className="flex items-center gap-2.5 rounded-xl border border-garis bg-latar/60 px-3 py-1.5">
-              <HardDrive className="h-4 w-4 text-aksen-biru" />
+            <div className="flex items-center gap-2.5 rounded-xl border border-garis bg-latar/70 px-3.5 py-2">
+              <HardDrive className="h-4 w-4 shrink-0 text-aksen-biru" aria-hidden="true" />
               <div className="min-w-0">
-                <p className="text-xs font-medium text-utama">
-                  Drive {driveC.huruf}: {formatByte(driveC.terpakaiByte)} terpakai /{' '}
+                <p className="text-xs font-medium tabular-nums text-utama">
+                  Drive {driveC.huruf}: {formatByte(driveC.terpakaiByte)} terpakai dari{' '}
                   {formatByte(driveC.totalByte)} ({persenDriveC}%)
                 </p>
                 <div className="mt-1 h-1.5 w-full overflow-hidden rounded-full bg-permukaan-2">
@@ -136,17 +137,19 @@ export default function App() {
               </div>
             </div>
           ) : sedangMuatAwal ? (
-            <div className="rounded-xl border border-garis bg-latar/60 px-3 py-1.5 text-xs text-sekunder">
-              Memuat kapasitas Drive C...
+            <div className="flex items-center gap-2 rounded-xl border border-garis bg-latar/70 px-3 py-1.5 text-xs text-sekunder">
+              <HardDrive className="h-3.5 w-3.5 text-sekunder" aria-hidden="true" />
+              <span>Memuat kapasitas Drive C...</span>
             </div>
           ) : (
-            <div className="flex items-center gap-2 rounded-xl border border-garis bg-latar/60 px-3 py-1.5 text-xs text-sekunder">
+            <div className="flex items-center gap-2 rounded-xl border border-garis bg-latar/70 px-3 py-1.5 text-xs text-sekunder">
               <span>Kapasitas Drive C tidak tersedia</span>
               <button
                 type="button"
                 onClick={() => void muatStatusAwal()}
-                className="rounded-md border border-garis bg-permukaan px-2 py-0.5 text-[11px] font-medium text-utama transition hover:bg-permukaan-2"
+                className="inline-flex cursor-pointer items-center gap-1 rounded-md border border-garis bg-permukaan px-2 py-0.5 text-[11px] font-medium text-utama transition hover:bg-permukaan-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-aksen-biru"
               >
+                <RefreshCw className="h-3 w-3" aria-hidden="true" />
                 Muat Ulang
               </button>
             </div>
@@ -157,23 +160,23 @@ export default function App() {
               Memeriksa mode...
             </span>
           ) : isAdmin ? (
-            <span className="inline-flex items-center gap-1.5 rounded-full bg-aksen-emerald/15 px-3 py-1 text-xs font-semibold text-aksen-emerald">
-              <Shield className="h-3.5 w-3.5" />
+            <span className="inline-flex items-center gap-1.5 rounded-full border border-aksen-emerald/30 bg-aksen-emerald/15 px-3 py-1 text-xs font-semibold text-aksen-emerald">
+              <Shield className="h-3.5 w-3.5" aria-hidden="true" />
               Mode Admin
             </span>
           ) : (
             <>
-              <span className="inline-flex items-center gap-1.5 rounded-full bg-permukaan-2 px-3 py-1 text-xs font-semibold text-sekunder">
-                <ShieldAlert className="h-3.5 w-3.5" />
+              <span className="inline-flex items-center gap-1.5 rounded-full border border-garis bg-permukaan-2 px-3 py-1 text-xs font-semibold text-sekunder">
+                <ShieldAlert className="h-3.5 w-3.5" aria-hidden="true" />
                 Mode Normal
               </span>
               <button
                 type="button"
                 onClick={() => void tanganiMintaModeAdmin()}
                 disabled={sedangMintaAdmin}
-                className="inline-flex items-center gap-1.5 rounded-xl bg-aksen-amber px-3.5 py-1.5 text-xs font-semibold text-slate-950 transition hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-60"
+                className="inline-flex cursor-pointer items-center gap-1.5 rounded-xl bg-aksen-amber px-3.5 py-1.5 text-xs font-semibold text-slate-950 transition hover:opacity-90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-aksen-amber disabled:cursor-not-allowed disabled:opacity-60"
               >
-                <Shield className="h-3.5 w-3.5" />
+                <Shield className="h-3.5 w-3.5" aria-hidden="true" />
                 {sedangMintaAdmin ? 'Meminta Izin...' : 'Aktifkan Mode Admin'}
               </button>
             </>
@@ -184,90 +187,90 @@ export default function App() {
       {pesanAdmin && (
         <div className="flex shrink-0 items-center justify-between gap-3 border-b border-aksen-biru/30 bg-aksen-biru/10 px-5 py-2.5 text-xs text-utama">
           <div className="flex items-center gap-2">
-            <Info className="h-4 w-4 shrink-0 text-aksen-biru" />
+            <Info className="h-4 w-4 shrink-0 text-aksen-biru" aria-hidden="true" />
             <span>{pesanAdmin}</span>
           </div>
           <button
             type="button"
             onClick={() => setPesanAdmin(null)}
             aria-label="Tutup notifikasi mode admin"
-            className="rounded-lg p-1 text-sekunder transition hover:bg-permukaan-2 hover:text-utama"
+            className="cursor-pointer rounded-lg p-1 text-sekunder transition hover:bg-permukaan-2 hover:text-utama focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-aksen-biru"
           >
-            <X className="h-4 w-4" />
+            <X className="h-4 w-4" aria-hidden="true" />
           </button>
         </div>
       )}
 
       <div className="flex min-h-0 flex-1">
         <aside className="flex w-56 shrink-0 flex-col justify-between border-r border-garis bg-permukaan p-3">
-          <nav className="space-y-1" aria-label="Menu Utama">
+          <nav className="space-y-1.5" aria-label="Menu Utama">
             <button
               type="button"
               onClick={() => setTabAktif('cleaner')}
-              className={`flex w-full items-center gap-3 rounded-xl px-3.5 py-2.5 text-left text-sm font-medium transition ${
+              className={`flex w-full cursor-pointer items-center gap-3 rounded-xl px-3.5 py-2.5 text-left text-sm font-medium transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-aksen-biru ${
                 tabAktif === 'cleaner'
                   ? 'bg-aksen-biru text-white shadow-xs'
                   : 'text-sekunder hover:bg-permukaan-2 hover:text-utama'
               }`}
             >
-              <Sparkles className="h-4 w-4 shrink-0" />
+              <Sparkles className="h-4 w-4 shrink-0" aria-hidden="true" />
               Cleaner
             </button>
 
             <button
               type="button"
               onClick={() => setTabAktif('detektif')}
-              className={`flex w-full items-center gap-3 rounded-xl px-3.5 py-2.5 text-left text-sm font-medium transition ${
+              className={`flex w-full cursor-pointer items-center gap-3 rounded-xl px-3.5 py-2.5 text-left text-sm font-medium transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-aksen-biru ${
                 tabAktif === 'detektif'
                   ? 'bg-aksen-biru text-white shadow-xs'
                   : 'text-sekunder hover:bg-permukaan-2 hover:text-utama'
               }`}
             >
-              <FolderSearch className="h-4 w-4 shrink-0" />
+              <FolderSearch className="h-4 w-4 shrink-0" aria-hidden="true" />
               Detektif Storage
             </button>
 
             <button
               type="button"
               onClick={() => setTabAktif('ram-startup')}
-              className={`flex w-full items-center gap-3 rounded-xl px-3.5 py-2.5 text-left text-sm font-medium transition ${
+              className={`flex w-full cursor-pointer items-center gap-3 rounded-xl px-3.5 py-2.5 text-left text-sm font-medium transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-aksen-biru ${
                 tabAktif === 'ram-startup'
                   ? 'bg-aksen-biru text-white shadow-xs'
                   : 'text-sekunder hover:bg-permukaan-2 hover:text-utama'
               }`}
             >
-              <Activity className="h-4 w-4 shrink-0" />
+              <Activity className="h-4 w-4 shrink-0" aria-hidden="true" />
               RAM & Startup
             </button>
           </nav>
 
           <div className="border-t border-garis pt-3">
-            <p className="mb-2 px-1 text-[11px] font-semibold tracking-wide text-sekunder uppercase">
+            <p className="font-judul mb-2 px-1 text-[11px] font-semibold tracking-wide text-sekunder uppercase">
               Tema Tampilan
             </p>
-            <div className="grid grid-cols-2 gap-1.5 rounded-xl bg-latar/70 p-1">
+            <div className="grid grid-cols-2 gap-1.5 rounded-xl border border-garis/70 bg-latar/70 p-1">
               <button
                 type="button"
                 onClick={() => setTema('gelap')}
-                className={`inline-flex items-center justify-center gap-1.5 rounded-lg px-2.5 py-1.5 text-xs font-medium transition ${
+                className={`inline-flex cursor-pointer items-center justify-center gap-1.5 rounded-lg px-2.5 py-1.5 text-xs font-medium transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-aksen-biru ${
                   tema === 'gelap'
                     ? 'bg-permukaan text-utama shadow-xs'
                     : 'text-sekunder hover:text-utama'
                 }`}
               >
-                <Moon className="h-3.5 w-3.5" />
+                <Moon className="h-3.5 w-3.5" aria-hidden="true" />
                 Gelap
               </button>
               <button
                 type="button"
                 onClick={() => setTema('terang')}
-                className={`inline-flex items-center justify-center gap-1.5 rounded-lg px-2.5 py-1.5 text-xs font-medium transition ${
+                className={`inline-flex cursor-pointer items-center justify-center gap-1.5 rounded-lg px-2.5 py-1.5 text-xs font-medium transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-aksen-biru ${
                   tema === 'terang'
                     ? 'bg-permukaan text-utama shadow-xs'
                     : 'text-sekunder hover:text-utama'
                 }`}
               >
-                <Sun className="h-3.5 w-3.5" />
+                <Sun className="h-3.5 w-3.5" aria-hidden="true" />
                 Terang
               </button>
             </div>

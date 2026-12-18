@@ -5,14 +5,24 @@ import {
   CheckCircle2,
   ChevronDown,
   ChevronRight,
+  Clock,
+  Code2,
+  Cpu,
+  Download,
+  FileWarning,
   FolderOpen,
+  Globe,
   HardDrive,
+  Image,
   Info,
+  Layers,
   Lock,
+  Package,
   Search,
   ShieldCheck,
   Sparkles,
   Square,
+  Terminal,
   Trash2,
   Wrench,
 } from 'lucide-react';
@@ -41,6 +51,42 @@ interface BarisKategoriProps {
   onToggleCentang: (id: HasilScanKategori['id']) => void;
   onToggleRincian: (id: HasilScanKategori['id']) => void;
   onMintaModeAdmin: () => void;
+}
+
+function ikonKategoriSampah(id: HasilScanKategori['id']) {
+  const kelas = 'h-4 w-4';
+  switch (id) {
+    case 'user-temp':
+    case 'win-temp':
+      return <Clock className={kelas} aria-hidden="true" />;
+    case 'recycle-bin':
+      return <Trash2 className={kelas} aria-hidden="true" />;
+    case 'thumbnail-cache':
+      return <Image className={kelas} aria-hidden="true" />;
+    case 'directx-shader':
+      return <Cpu className={kelas} aria-hidden="true" />;
+    case 'user-wer-dumps':
+    case 'system-logs-dumps':
+      return <FileWarning className={kelas} aria-hidden="true" />;
+    case 'browser-cache':
+      return <Globe className={kelas} aria-hidden="true" />;
+    case 'windows-update':
+      return <Download className={kelas} aria-hidden="true" />;
+    case 'delivery-optimization':
+      return <Layers className={kelas} aria-hidden="true" />;
+    case 'dev-vscode':
+      return <Code2 className={kelas} aria-hidden="true" />;
+    case 'dev-npm':
+    case 'dev-pip':
+    case 'dev-yarn':
+    case 'dev-pnpm':
+    case 'dev-composer':
+    case 'dev-gradle':
+    case 'dev-nuget':
+      return <Package className={kelas} aria-hidden="true" />;
+    default:
+      return <Terminal className={kelas} aria-hidden="true" />;
+  }
 }
 
 function BarisKategoriSampah({
@@ -76,23 +122,36 @@ function BarisKategoriSampah({
           className="h-4 w-4 shrink-0 cursor-pointer rounded border-garis accent-aksen-biru disabled:cursor-not-allowed"
         />
 
+        <div
+          aria-hidden="true"
+          className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-xl ${
+            kategori.terkunci
+              ? 'bg-aksen-amber/15 text-aksen-amber'
+              : adalahDevCache
+                ? 'bg-aksen-biru/15 text-aksen-biru'
+                : 'bg-aksen-emerald/15 text-aksen-emerald'
+          }`}
+        >
+          {ikonKategoriSampah(kategori.id)}
+        </div>
+
         <div className="min-w-0 flex-1">
           <div className="flex flex-wrap items-center gap-2">
-            <span className="text-sm font-semibold text-utama">{kategori.nama}</span>
+            <span className="font-judul text-sm font-semibold text-utama">{kategori.nama}</span>
 
             {kategori.terkunci ? (
               <span className="inline-flex items-center gap-1 rounded-full bg-aksen-amber/15 px-2 py-0.5 text-[11px] font-medium text-aksen-amber">
-                <Lock className="h-3 w-3" />
+                <Lock className="h-3 w-3" aria-hidden="true" />
                 Perlu Mode Admin
               </span>
             ) : adalahDevCache ? (
               <span className="inline-flex items-center gap-1 rounded-full bg-aksen-biru/15 px-2 py-0.5 text-[11px] font-medium text-aksen-biru">
-                <Wrench className="h-3 w-3" />
+                <Wrench className="h-3 w-3" aria-hidden="true" />
                 Opsional
               </span>
             ) : (
               <span className="inline-flex items-center gap-1 rounded-full bg-aksen-emerald/15 px-2 py-0.5 text-[11px] font-medium text-aksen-emerald">
-                <ShieldCheck className="h-3 w-3" />
+                <ShieldCheck className="h-3 w-3" aria-hidden="true" />
                 Aman
               </span>
             )}
@@ -101,7 +160,7 @@ function BarisKategoriSampah({
               <button
                 type="button"
                 onClick={onMintaModeAdmin}
-                className="rounded-lg border border-aksen-amber/40 bg-aksen-amber/10 px-2 py-0.5 text-[11px] font-medium text-aksen-amber transition hover:bg-aksen-amber/20"
+                className="inline-flex cursor-pointer items-center gap-1 rounded-lg border border-aksen-amber/40 bg-aksen-amber/10 px-2 py-0.5 text-[11px] font-medium text-aksen-amber transition hover:bg-aksen-amber/20 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-aksen-amber"
               >
                 Aktifkan Mode Admin
               </button>
@@ -112,19 +171,24 @@ function BarisKategoriSampah({
 
           {adalahDevCache && kategori.konsekuensi && (
             <p className="mt-1.5 flex items-start gap-1.5 text-xs text-aksen-amber">
-              <Info className="mt-0.5 h-3.5 w-3.5 shrink-0" />
+              <Info className="mt-0.5 h-3.5 w-3.5 shrink-0" aria-hidden="true" />
               <span>{kategori.konsekuensi}</span>
             </p>
           )}
 
           {kategori.catatan && (
-            <p className="mt-1 text-[11px] text-sekunder">{kategori.catatan}</p>
+            <p className="mt-1 flex items-center gap-1.5 text-[11px] text-sekunder">
+              <Info className="h-3 w-3 shrink-0" aria-hidden="true" />
+              <span>{kategori.catatan}</span>
+            </p>
           )}
         </div>
 
         <div className="flex shrink-0 items-center gap-3 self-end sm:self-center">
-          <div className="text-right">
-            <p className="text-sm font-bold text-utama">{formatByte(kategori.totalByte)}</p>
+          <div className="text-right tabular-nums">
+            <p className="font-judul text-sm font-bold text-utama">
+              {formatByte(kategori.totalByte)}
+            </p>
             <p className="text-[11px] text-sekunder">
               {kategori.jumlahFile.toLocaleString('id-ID')} file
             </p>
@@ -135,12 +199,12 @@ function BarisKategoriSampah({
             onClick={() => onToggleRincian(kategori.id)}
             aria-expanded={terbukaRincian}
             aria-label={`Lihat rincian ${kategori.nama}`}
-            className="inline-flex items-center gap-1 rounded-lg border border-garis bg-permukaan-2/70 px-2.5 py-1.5 text-xs font-medium text-sekunder transition hover:text-utama"
+            className="inline-flex cursor-pointer items-center gap-1 rounded-lg border border-garis bg-permukaan-2/70 px-2.5 py-1.5 text-xs font-medium text-sekunder transition hover:text-utama focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-aksen-biru"
           >
             {terbukaRincian ? (
-              <ChevronDown className="h-3.5 w-3.5" />
+              <ChevronDown className="h-3.5 w-3.5" aria-hidden="true" />
             ) : (
-              <ChevronRight className="h-3.5 w-3.5" />
+              <ChevronRight className="h-3.5 w-3.5" aria-hidden="true" />
             )}
             Rincian
           </button>
@@ -384,7 +448,7 @@ export function HalamanCleaner({
               totalByte: 0,
               jumlahFile: 0,
               sampelTerbesar: [],
-              catatan: 'Sudah dibersihkan — klik Scan Sampah untuk pemindaian terbaru',
+              catatan: 'Sudah dibersihkan, klik Scan Sampah untuk pemindaian terbaru',
             };
           }
           if (ringkasan.dibatalkan || itemBersih.jumlahDihapus > 0 || itemBersih.berhasilByte > 0) {
@@ -394,10 +458,10 @@ export function HalamanCleaner({
               jumlahFile: Math.max(0, kat.jumlahFile - itemBersih.jumlahDihapus),
               sampelTerbesar: [],
               catatan: ringkasan.dibatalkan
-                ? 'Dibatalkan sebagian — klik Scan Sampah untuk pemindaian terbaru'
+                ? 'Dibatalkan sebagian, klik Scan Sampah untuk pemindaian terbaru'
                 : itemBersih.error
-                  ? 'Sudah dibersihkan sebagian — klik Scan Sampah untuk pemindaian terbaru'
-                  : 'Sudah dibersihkan — klik Scan Sampah untuk pemindaian terbaru',
+                  ? 'Sudah dibersihkan sebagian, klik Scan Sampah untuk pemindaian terbaru'
+                  : 'Sudah dibersihkan, klik Scan Sampah untuk pemindaian terbaru',
             };
           }
           return kat;
@@ -448,8 +512,8 @@ export function HalamanCleaner({
         <section className="rounded-2xl border border-garis bg-permukaan p-5 shadow-xs">
           <div className="flex flex-wrap items-center justify-between gap-4">
             <div>
-              <h1 className="text-lg font-bold text-utama">Pembersih Sampah Windows</h1>
-              <p className="mt-1 text-sm text-sekunder">
+              <h1 className="font-judul text-xl font-bold text-utama">Pembersih Sampah Windows</h1>
+              <p className="font-judul mt-1 text-sm text-sekunder">
                 Pindai file sementara, cache browser, dan residu sistem sebelum menghapus secara aman.
               </p>
             </div>
@@ -460,9 +524,9 @@ export function HalamanCleaner({
                   type="button"
                   onClick={() => void tanganiBatalkan()}
                   disabled={sedangBatal}
-                  className="inline-flex items-center gap-2 rounded-xl border border-aksen-merah/40 bg-aksen-merah/10 px-4 py-2.5 text-sm font-semibold text-aksen-merah transition hover:bg-aksen-merah/20 disabled:cursor-not-allowed disabled:opacity-60"
+                  className="inline-flex cursor-pointer items-center gap-2 rounded-xl border border-aksen-merah/40 bg-aksen-merah/10 px-4 py-2.5 text-sm font-semibold text-aksen-merah transition hover:bg-aksen-merah/20 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-aksen-merah disabled:cursor-not-allowed disabled:opacity-60"
                 >
-                  <Square className="h-4 w-4 fill-current" />
+                  <Square className="h-4 w-4 fill-current" aria-hidden="true" />
                   {sedangBatal ? 'Membatalkan...' : 'Batalkan'}
                 </button>
               )}
@@ -471,9 +535,9 @@ export function HalamanCleaner({
                 type="button"
                 onClick={() => void tanganiScanSampah()}
                 disabled={sedangBerjalan}
-                className="inline-flex items-center gap-2 rounded-xl bg-aksen-biru px-5 py-2.5 text-sm font-semibold text-white shadow-xs transition hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-60"
+                className="inline-flex cursor-pointer items-center gap-2 rounded-xl bg-aksen-biru px-5 py-2.5 text-sm font-semibold text-white shadow-xs transition hover:opacity-90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-aksen-biru disabled:cursor-not-allowed disabled:opacity-60"
               >
-                <Search className="h-4 w-4" />
+                <Search className="h-4 w-4" aria-hidden="true" />
                 {sedangScan ? 'Memindai...' : 'Scan Sampah'}
               </button>
             </div>
@@ -609,19 +673,20 @@ export function HalamanCleaner({
             <section className="space-y-3">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div>
-                  <h2 className="text-base font-bold text-utama">Sampah Aman</h2>
-                  <p className="text-xs text-sekunder">
+                  <h2 className="font-judul text-base font-bold text-utama">Sampah Aman</h2>
+                  <p className="font-judul text-xs text-sekunder">
                     Kategori aman untuk dibersihkan tanpa menghapus dokumen pribadi, cookies, maupun riwayat login.
                   </p>
                 </div>
-                <span className="text-xs text-sekunder">
-                  Waktu scan: {(hasilScan.waktuScanMs / 1000).toFixed(1)} dtk
+                <span className="inline-flex items-center gap-1.5 rounded-lg border border-garis bg-permukaan px-2.5 py-1 text-xs tabular-nums text-sekunder">
+                  <Clock className="h-3.5 w-3.5 text-aksen-biru" aria-hidden="true" />
+                  {(hasilScan.waktuScanMs / 1000).toFixed(1)} detik
                 </span>
               </div>
 
               {kategoriAmanUser.length > 0 && (
                 <div className="space-y-2.5">
-                  <h3 className="text-xs font-semibold tracking-wide text-sekunder uppercase">
+                  <h3 className="font-judul text-xs font-semibold tracking-wide text-sekunder uppercase">
                     Area User
                   </h3>
                   <div className="space-y-2">
@@ -644,7 +709,7 @@ export function HalamanCleaner({
               {kategoriAmanSistem.length > 0 && (
                 <div className="space-y-2.5 pt-2">
                   <div className="flex items-center justify-between gap-2">
-                    <h3 className="text-xs font-semibold tracking-wide text-sekunder uppercase">
+                    <h3 className="font-judul text-xs font-semibold tracking-wide text-sekunder uppercase">
                       Area Sistem
                     </h3>
                     {!isAdmin && (
@@ -674,10 +739,14 @@ export function HalamanCleaner({
             {kategoriDevCache.length > 0 && (
               <section className="space-y-3">
                 <div>
-                  <h2 className="text-base font-bold text-utama">
-                    Dev Cache (Opsional - Centang Manual)
-                  </h2>
-                  <p className="text-xs text-sekunder">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <h2 className="font-judul text-base font-bold text-utama">Dev Cache</h2>
+                    <span className="inline-flex items-center gap-1 rounded-full bg-aksen-biru/15 px-2.5 py-0.5 text-[11px] font-medium text-aksen-biru">
+                      <Wrench className="h-3 w-3" aria-hidden="true" />
+                      Opsional, Centang Manual
+                    </span>
+                  </div>
+                  <p className="font-judul mt-0.5 text-xs text-sekunder">
                     Cache paket developer tidak dicentang otomatis. Pastikan Anda memahami konsekuensinya sebelum mencentang.
                   </p>
                 </div>
@@ -705,9 +774,9 @@ export function HalamanCleaner({
 
       <div className="sticky bottom-0 z-10 border-t border-garis bg-permukaan/95 px-6 py-3.5 backdrop-blur-xs">
         <div className="flex flex-wrap items-center justify-between gap-3">
-          <div className="flex items-baseline gap-2.5">
+          <div className="flex items-baseline gap-2.5 tabular-nums">
             <span className="text-sm font-medium text-sekunder">Terpilih:</span>
-            <span className="text-lg font-bold text-utama">
+            <span className="font-judul text-lg font-bold text-utama">
               {formatByte(totalTerpilihByte)}
             </span>
             <span className="text-xs text-sekunder">
@@ -719,9 +788,9 @@ export function HalamanCleaner({
             type="button"
             onClick={() => setModalKonfirmasiTerbuka(true)}
             disabled={daftarTerpilih.length === 0 || sedangBerjalan}
-            className="inline-flex items-center gap-2 rounded-xl bg-aksen-merah px-5 py-2.5 text-sm font-semibold text-white shadow-xs transition hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-50"
+            className="inline-flex cursor-pointer items-center gap-2 rounded-xl bg-aksen-merah px-5 py-2.5 text-sm font-semibold text-white shadow-xs transition hover:opacity-90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-aksen-merah disabled:cursor-not-allowed disabled:opacity-50"
           >
-            <Trash2 className="h-4 w-4" />
+            <Trash2 className="h-4 w-4" aria-hidden="true" />
             {sedangBersih ? 'Membersihkan...' : 'Bersihkan Terpilih'}
           </button>
         </div>

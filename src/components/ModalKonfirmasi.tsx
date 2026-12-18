@@ -1,5 +1,5 @@
 import { useEffect, useRef } from 'react';
-import { AlertTriangle, Loader2, X } from 'lucide-react';
+import { AlertTriangle, ChevronRight, Loader2, X } from 'lucide-react';
 
 export interface ModalKonfirmasiProps {
   terbuka: boolean;
@@ -137,6 +137,7 @@ export function ModalKonfirmasi({
         <div className="flex items-start justify-between gap-4">
           <div className="flex items-center gap-3">
             <div
+              aria-hidden="true"
               className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-xl ${
                 bahaya
                   ? 'bg-aksen-merah/15 text-aksen-merah'
@@ -145,7 +146,7 @@ export function ModalKonfirmasi({
             >
               <AlertTriangle className="h-5 w-5" />
             </div>
-            <h2 id="modal-konfirmasi-judul" className="text-lg font-semibold text-utama">
+            <h2 id="modal-konfirmasi-judul" className="font-judul text-lg font-semibold text-utama">
               {judul}
             </h2>
           </div>
@@ -155,9 +156,9 @@ export function ModalKonfirmasi({
             onClick={onBatal}
             disabled={sedangMemproses}
             aria-label="Tutup dialog"
-            className="rounded-lg p-1.5 text-sekunder transition hover:bg-permukaan-2 hover:text-utama disabled:opacity-50"
+            className="cursor-pointer rounded-lg p-1.5 text-sekunder transition hover:bg-permukaan-2 hover:text-utama focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-aksen-biru disabled:cursor-not-allowed disabled:opacity-50"
           >
-            <X className="h-4 w-4" />
+            <X className="h-4 w-4" aria-hidden="true" />
           </button>
         </div>
 
@@ -168,7 +169,10 @@ export function ModalKonfirmasi({
             <ul className="space-y-1.5 text-xs text-utama">
               {daftarItem.map((item, indeks) => (
                 <li key={`${indeks}-${item}`} className="flex items-start gap-2">
-                  <span className="mt-1.5 h-1.5 w-1.5 shrink-0 rounded-full bg-sekunder" />
+                  <ChevronRight
+                    className="mt-0.5 h-3.5 w-3.5 shrink-0 text-aksen-biru"
+                    aria-hidden="true"
+                  />
                   <span className="break-all">{item}</span>
                 </li>
               ))}
@@ -178,7 +182,7 @@ export function ModalKonfirmasi({
 
         {peringatan && (
           <div className="mt-4 flex items-start gap-2.5 rounded-xl border border-aksen-amber/30 bg-aksen-amber/10 p-3 text-xs text-aksen-amber">
-            <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />
+            <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
             <span className="leading-relaxed">{peringatan}</span>
           </div>
         )}
@@ -189,7 +193,7 @@ export function ModalKonfirmasi({
             type="button"
             onClick={onBatal}
             disabled={sedangMemproses}
-            className="rounded-xl border border-garis bg-permukaan-2 px-4 py-2 text-sm font-medium text-utama transition hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-50"
+            className="cursor-pointer rounded-xl border border-garis bg-permukaan-2 px-4 py-2 text-sm font-medium text-utama transition hover:opacity-90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-aksen-biru disabled:cursor-not-allowed disabled:opacity-50"
           >
             {labelBatal}
           </button>
@@ -198,11 +202,13 @@ export function ModalKonfirmasi({
             type="button"
             onClick={onKonfirmasi}
             disabled={sedangMemproses}
-            className={`inline-flex items-center gap-2 rounded-xl px-4 py-2 text-sm font-semibold text-white transition hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-60 ${
-              bahaya ? 'bg-aksen-merah' : 'bg-aksen-biru'
+            className={`inline-flex cursor-pointer items-center gap-2 rounded-xl px-4 py-2 text-sm font-semibold text-white transition hover:opacity-90 focus-visible:outline-none focus-visible:ring-2 disabled:cursor-not-allowed disabled:opacity-60 ${
+              bahaya
+                ? 'bg-aksen-merah focus-visible:ring-aksen-merah'
+                : 'bg-aksen-biru focus-visible:ring-aksen-biru'
             }`}
           >
-            {sedangMemproses && <Loader2 className="h-4 w-4 animate-spin" />}
+            {sedangMemproses && <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />}
             {labelKonfirmasi}
           </button>
         </div>

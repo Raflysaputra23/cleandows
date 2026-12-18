@@ -2,15 +2,19 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Activity,
   AlertCircle,
+  AppWindow,
   CheckCircle2,
   ChevronDown,
   ChevronRight,
   Cpu,
+  FolderCog,
+  KeyRound,
   Lock,
   MemoryStick,
   Power,
   RefreshCw,
   Shield,
+  User,
   X,
   XCircle,
 } from 'lucide-react';
@@ -345,8 +349,8 @@ export function HalamanRamStartup({
         <section className="space-y-4">
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div>
-              <h1 className="text-lg font-bold text-utama">RAM &amp; Startup</h1>
-              <p className="mt-1 text-sm text-sekunder">
+              <h1 className="font-judul text-xl font-bold text-utama">RAM &amp; Startup</h1>
+              <p className="font-judul mt-1 text-sm text-sekunder">
                 Pantau pemakaian memori secara langsung dan kelola aplikasi yang berjalan saat Windows menyala.
               </p>
             </div>
@@ -392,26 +396,26 @@ export function HalamanRamStartup({
             <button
               type="button"
               onClick={() => setSubTab('ram')}
-              className={`inline-flex items-center gap-2 rounded-lg px-4 py-2 text-xs font-semibold transition ${
+              className={`inline-flex cursor-pointer items-center gap-2 rounded-lg px-4 py-2 text-xs font-semibold transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-aksen-biru ${
                 subTab === 'ram'
                   ? 'bg-aksen-biru text-white shadow-xs'
                   : 'text-sekunder hover:text-utama'
               }`}
             >
-              <Activity className="h-3.5 w-3.5" />
+              <Activity className="h-3.5 w-3.5" aria-hidden="true" />
               Aplikasi Berjalan (RAM)
             </button>
 
             <button
               type="button"
               onClick={() => setSubTab('startup')}
-              className={`inline-flex items-center gap-2 rounded-lg px-4 py-2 text-xs font-semibold transition ${
+              className={`inline-flex cursor-pointer items-center gap-2 rounded-lg px-4 py-2 text-xs font-semibold transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-aksen-biru ${
                 subTab === 'startup'
                   ? 'bg-aksen-biru text-white shadow-xs'
                   : 'text-sekunder hover:text-utama'
               }`}
             >
-              <Power className="h-3.5 w-3.5" />
+              <Power className="h-3.5 w-3.5" aria-hidden="true" />
               Aplikasi Startup
             </button>
           </div>
@@ -423,7 +427,7 @@ export function HalamanRamStartup({
                   type="checkbox"
                   checked={tampilkanSistem}
                   onChange={(e) => setTampilkanSistem(e.target.checked)}
-                  className="h-3.5 w-3.5 rounded accent-aksen-biru"
+                  className="h-3.5 w-3.5 cursor-pointer rounded accent-aksen-biru"
                 />
                 Tampilkan proses sistem (baca saja)
               </label>
@@ -432,9 +436,12 @@ export function HalamanRamStartup({
                 type="button"
                 onClick={() => void muatSnapshotRam(true, true)}
                 disabled={sedangMuatRam}
-                className="inline-flex items-center gap-1.5 rounded-xl border border-garis bg-permukaan px-3 py-1.5 text-xs font-medium text-utama transition hover:bg-permukaan-2 disabled:opacity-60"
+                className="inline-flex cursor-pointer items-center gap-1.5 rounded-xl border border-garis bg-permukaan px-3 py-1.5 text-xs font-medium text-utama transition hover:bg-permukaan-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-aksen-biru disabled:cursor-not-allowed disabled:opacity-60"
               >
-                <RefreshCw className={`h-3.5 w-3.5 ${sedangMuatRam ? 'animate-spin' : ''}`} />
+                <RefreshCw
+                  className={`h-3.5 w-3.5 ${sedangMuatRam ? 'animate-spin' : ''}`}
+                  aria-hidden="true"
+                />
                 Segarkan
               </button>
             </div>
@@ -443,10 +450,11 @@ export function HalamanRamStartup({
               type="button"
               onClick={() => void muatDaftarStartup()}
               disabled={sedangMuatStartup || Boolean(sedangUbahStartupId)}
-              className="inline-flex items-center gap-1.5 rounded-xl border border-garis bg-permukaan px-3 py-1.5 text-xs font-medium text-utama transition hover:bg-permukaan-2 disabled:opacity-60"
+              className="inline-flex cursor-pointer items-center gap-1.5 rounded-xl border border-garis bg-permukaan px-3 py-1.5 text-xs font-medium text-utama transition hover:bg-permukaan-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-aksen-biru disabled:cursor-not-allowed disabled:opacity-60"
             >
               <RefreshCw
                 className={`h-3.5 w-3.5 ${sedangMuatStartup ? 'animate-spin' : ''}`}
+                aria-hidden="true"
               />
               Muat Ulang Startup
             </button>
@@ -538,28 +546,43 @@ export function HalamanRamStartup({
                             onClick={() => tanganiToggleDetailGrup(grup.namaAplikasi)}
                             aria-expanded={terbuka}
                             aria-label={`Lihat rincian PID ${grup.namaAplikasi}`}
-                            className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-garis bg-latar/60 text-sekunder transition hover:text-utama"
+                            className="flex h-8 w-8 shrink-0 cursor-pointer items-center justify-center rounded-lg border border-garis bg-latar/60 text-sekunder transition hover:text-utama focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-aksen-biru"
                           >
                             {terbuka ? (
-                              <ChevronDown className="h-4 w-4" />
+                              <ChevronDown className="h-4 w-4" aria-hidden="true" />
                             ) : (
-                              <ChevronRight className="h-4 w-4" />
+                              <ChevronRight className="h-4 w-4" aria-hidden="true" />
                             )}
                           </button>
 
+                          <div
+                            aria-hidden="true"
+                            className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-xl ${
+                              grup.adalahSistem
+                                ? 'bg-aksen-amber/15 text-aksen-amber'
+                                : 'bg-aksen-biru/15 text-aksen-biru'
+                            }`}
+                          >
+                            {grup.adalahSistem ? (
+                              <Cpu className="h-4 w-4" />
+                            ) : (
+                              <AppWindow className="h-4 w-4" />
+                            )}
+                          </div>
+
                           <div className="min-w-0 flex-1">
                             <div className="flex flex-wrap items-center gap-2">
-                              <span className="truncate text-sm font-semibold text-utama">
+                              <span className="font-judul truncate text-sm font-semibold text-utama">
                                 {grup.namaAplikasi}
                               </span>
 
-                              <span className="rounded-full bg-permukaan-2 px-2 py-0.5 text-[11px] font-medium text-sekunder">
+                              <span className="rounded-full bg-permukaan-2 px-2 py-0.5 text-[11px] font-medium tabular-nums text-sekunder">
                                 {grup.jumlahProses} proses
                               </span>
 
                               {grup.adalahSistem && (
                                 <span className="inline-flex items-center gap-1 rounded-full bg-aksen-amber/15 px-2 py-0.5 text-[11px] font-medium text-aksen-amber">
-                                  <Shield className="h-3 w-3" />
+                                  <Shield className="h-3 w-3" aria-hidden="true" />
                                   Sistem
                                 </span>
                               )}
@@ -568,7 +591,7 @@ export function HalamanRamStartup({
                         </div>
 
                         <div className="flex items-center gap-3">
-                          <span className="text-sm font-bold text-utama">
+                          <span className="font-judul text-sm font-bold tabular-nums text-utama">
                             {formatByte(grup.totalMemoryByte)}
                           </span>
 
@@ -584,9 +607,9 @@ export function HalamanRamStartup({
                                   mode: 'halus',
                                 })
                               }
-                              className="inline-flex items-center gap-1.5 rounded-xl border border-aksen-merah/35 bg-aksen-merah/10 px-3 py-1.5 text-xs font-semibold text-aksen-merah transition hover:bg-aksen-merah/20"
+                              className="inline-flex cursor-pointer items-center gap-1.5 rounded-xl border border-aksen-merah/35 bg-aksen-merah/10 px-3 py-1.5 text-xs font-semibold text-aksen-merah transition hover:bg-aksen-merah/20 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-aksen-merah"
                             >
-                              <XCircle className="h-3.5 w-3.5" />
+                              <XCircle className="h-3.5 w-3.5" aria-hidden="true" />
                               Tutup
                             </button>
                           ) : (
@@ -595,8 +618,8 @@ export function HalamanRamStartup({
                               disabled
                               className="inline-flex cursor-not-allowed items-center gap-1.5 rounded-xl border border-garis bg-permukaan-2 px-3 py-1.5 text-xs font-medium text-sekunder opacity-75"
                             >
-                              <Lock className="h-3.5 w-3.5" />
-                              {grup.adalahSistem ? 'Sistem · Dilindungi' : 'Dilindungi'}
+                              <Lock className="h-3.5 w-3.5" aria-hidden="true" />
+                              {grup.adalahSistem ? 'Dilindungi Sistem' : 'Dilindungi'}
                             </button>
                           )}
                         </div>
@@ -686,30 +709,44 @@ export function HalamanRamStartup({
                     >
                       <div className="min-w-0 flex-1">
                         <div className="flex flex-wrap items-center gap-2">
-                          <span className="text-sm font-semibold text-utama">
+                          <span className="font-judul text-sm font-semibold text-utama">
                             {item.nama}
                           </span>
 
                           <span
-                            className={`rounded-full px-2 py-0.5 text-[11px] font-medium ${
+                            className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[11px] font-medium ${
                               adalahSumberSistem
                                 ? 'bg-aksen-amber/15 text-aksen-amber'
                                 : 'bg-aksen-biru/15 text-aksen-biru'
                             }`}
                           >
-                            {adalahSumberSistem ? 'Sistem' : 'User'} · {item.labelSumber}
+                            {adalahSumberSistem ? (
+                              <Shield className="h-3 w-3" aria-hidden="true" />
+                            ) : (
+                              <User className="h-3 w-3" aria-hidden="true" />
+                            )}
+                            {adalahSumberSistem ? 'Sistem' : 'User'}
+                          </span>
+
+                          <span className="inline-flex items-center gap-1 rounded-full border border-garis bg-latar/60 px-2 py-0.5 text-[11px] font-medium text-sekunder">
+                            {item.sumber.includes('folder') ? (
+                              <FolderCog className="h-3 w-3" aria-hidden="true" />
+                            ) : (
+                              <KeyRound className="h-3 w-3" aria-hidden="true" />
+                            )}
+                            {item.labelSumber}
                           </span>
 
                           {terkunci && !isAdmin && (
                             <>
                               <span className="inline-flex items-center gap-1 rounded-full bg-aksen-amber/15 px-2 py-0.5 text-[11px] font-medium text-aksen-amber">
-                                <Lock className="h-3 w-3" />
+                                <Lock className="h-3 w-3" aria-hidden="true" />
                                 Perlu Mode Admin
                               </span>
                               <button
                                 type="button"
                                 onClick={onMintaModeAdmin}
-                                className="rounded-lg border border-aksen-amber/40 bg-aksen-amber/10 px-2 py-0.5 text-[11px] font-medium text-aksen-amber transition hover:bg-aksen-amber/20"
+                                className="cursor-pointer rounded-lg border border-aksen-amber/40 bg-aksen-amber/10 px-2 py-0.5 text-[11px] font-medium text-aksen-amber transition hover:bg-aksen-amber/20 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-aksen-amber"
                               >
                                 Aktifkan
                               </button>
@@ -773,7 +810,7 @@ export function HalamanRamStartup({
         daftarItem={
           modalTutup
             ? [
-                `${modalTutup.namaAplikasi} (${modalTutup.jumlahProses} proses • ${formatByte(modalTutup.totalMemoryByte)})`,
+                `${modalTutup.namaAplikasi} (${modalTutup.jumlahProses} proses, ${formatByte(modalTutup.totalMemoryByte)})`,
               ]
             : undefined
         }

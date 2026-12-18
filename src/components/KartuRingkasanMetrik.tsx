@@ -39,14 +39,17 @@ export function KartuRingkasanMetrik({
       : undefined;
 
   return (
-    <div className="rounded-2xl border border-garis bg-permukaan p-4 shadow-xs">
+    <div className="rounded-2xl border border-garis bg-permukaan p-4 shadow-xs transition hover:border-aksen-biru/35">
       <div className="flex items-start justify-between gap-3">
         <div className="min-w-0">
-          <p className="text-xs font-medium text-sekunder">{judul}</p>
-          <p className="mt-1 truncate text-xl font-bold text-utama">{nilaiUtama}</p>
+          <p className="font-judul text-xs font-medium text-sekunder">{judul}</p>
+          <p className="font-judul mt-1 truncate text-xl font-bold tabular-nums text-utama">
+            {nilaiUtama}
+          </p>
         </div>
         {ikon && (
           <div
+            aria-hidden="true"
             className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-xl ${KELAS_IKON[warnaAksen]}`}
           >
             {ikon}
@@ -54,7 +57,7 @@ export function KartuRingkasanMetrik({
         )}
       </div>
 
-      {subjudul && <p className="mt-2 truncate text-xs text-sekunder">{subjudul}</p>}
+      {subjudul && <p className="font-judul mt-2 truncate text-xs text-sekunder">{subjudul}</p>}
 
       {persenValid !== undefined && (
         <div className="mt-3">

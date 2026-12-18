@@ -3,11 +3,13 @@ import {
   AlertCircle,
   ArrowLeft,
   ChevronRight,
+  Database,
   Folder,
   FolderOpen,
   FolderSearch,
   HardDrive,
   Info,
+  Layers,
   Lock,
   Package,
   RefreshCw,
@@ -368,8 +370,8 @@ export function HalamanDetektifStorage({
         <section className="rounded-2xl border border-garis bg-permukaan p-5 shadow-xs">
           <div className="flex flex-wrap items-start justify-between gap-4">
             <div>
-              <h1 className="text-lg font-bold text-utama">Detektif Storage</h1>
-              <p className="mt-1 text-sm text-sekunder">
+              <h1 className="font-judul text-xl font-bold text-utama">Detektif Storage</h1>
+              <p className="font-judul mt-1 text-sm text-sekunder">
                 Analisis folder terbesar dan file penumpuk kapasitas tanpa opsi hapus permanen.
               </p>
             </div>
@@ -381,14 +383,14 @@ export function HalamanDetektifStorage({
                   value={driveTerpilih?.root ?? driveTerpilihRoot}
                   onChange={(e) => setDriveTerpilihRoot(e.target.value)}
                   disabled={sedangScan || daftarDrive.length === 0}
-                  className="rounded-xl border border-garis bg-latar px-3 py-2 text-sm font-medium text-utama outline-none transition focus:border-aksen-biru disabled:cursor-not-allowed disabled:opacity-60"
+                  className="cursor-pointer rounded-xl border border-garis bg-latar px-3 py-2 text-sm font-medium text-utama outline-none transition focus:border-aksen-biru focus-visible:ring-2 focus-visible:ring-aksen-biru disabled:cursor-not-allowed disabled:opacity-60"
                 >
                   {daftarDrive.length === 0 ? (
                     <option value="C:\">Drive C:\</option>
                   ) : (
                     daftarDrive.map((drive) => (
                       <option key={drive.root} value={drive.root}>
-                        {drive.huruf}: ({drive.label}) - {formatByte(drive.bebasByte)} bebas
+                        {drive.huruf}: ({drive.label}), {formatByte(drive.bebasByte)} bebas
                       </option>
                     ))
                   )}
@@ -399,9 +401,12 @@ export function HalamanDetektifStorage({
                   onClick={() => void muatDaftarDrive()}
                   disabled={sedangScan || sedangMuatDrive}
                   aria-label="Segarkan daftar drive"
-                  className="rounded-xl border border-garis bg-permukaan-2/70 p-2.5 text-sekunder transition hover:text-utama disabled:cursor-not-allowed disabled:opacity-50"
+                  className="cursor-pointer rounded-xl border border-garis bg-permukaan-2/70 p-2.5 text-sekunder transition hover:text-utama focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-aksen-biru disabled:cursor-not-allowed disabled:opacity-50"
                 >
-                  <RefreshCw className={`h-4 w-4 ${sedangMuatDrive ? 'animate-spin' : ''}`} />
+                  <RefreshCw
+                    className={`h-4 w-4 ${sedangMuatDrive ? 'animate-spin' : ''}`}
+                    aria-hidden="true"
+                  />
                 </button>
               </div>
 
@@ -410,9 +415,9 @@ export function HalamanDetektifStorage({
                   type="button"
                   onClick={() => void tanganiBatalkan()}
                   disabled={sedangBatal}
-                  className="inline-flex items-center gap-2 rounded-xl border border-aksen-merah/40 bg-aksen-merah/10 px-4 py-2 text-sm font-semibold text-aksen-merah transition hover:bg-aksen-merah/20 disabled:cursor-not-allowed disabled:opacity-60"
+                  className="inline-flex cursor-pointer items-center gap-2 rounded-xl border border-aksen-merah/40 bg-aksen-merah/10 px-4 py-2 text-sm font-semibold text-aksen-merah transition hover:bg-aksen-merah/20 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-aksen-merah disabled:cursor-not-allowed disabled:opacity-60"
                 >
-                  <Square className="h-4 w-4 fill-current" />
+                  <Square className="h-4 w-4 fill-current" aria-hidden="true" />
                   {sedangBatal ? 'Membatalkan...' : 'Batalkan'}
                 </button>
               )}
@@ -421,9 +426,9 @@ export function HalamanDetektifStorage({
                 type="button"
                 onClick={() => void tanganiPindaiDrive()}
                 disabled={sedangScan}
-                className="inline-flex items-center gap-2 rounded-xl bg-aksen-biru px-5 py-2 text-sm font-semibold text-white shadow-xs transition hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-60"
+                className="inline-flex cursor-pointer items-center gap-2 rounded-xl bg-aksen-biru px-5 py-2 text-sm font-semibold text-white shadow-xs transition hover:opacity-90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-aksen-biru disabled:cursor-not-allowed disabled:opacity-60"
               >
-                <FolderSearch className="h-4 w-4" />
+                <FolderSearch className="h-4 w-4" aria-hidden="true" />
                 {sedangScan ? 'Memindai...' : 'Pindai Drive'}
               </button>
             </div>
@@ -433,16 +438,21 @@ export function HalamanDetektifStorage({
             <div className="mt-4 rounded-xl border border-garis bg-latar/60 p-3.5">
               <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
                 <div className="flex items-center gap-2 font-medium text-utama">
-                  <HardDrive className="h-4 w-4 text-aksen-biru" />
+                  <HardDrive className="h-4 w-4 text-aksen-biru" aria-hidden="true" />
                   <span>
                     Drive {driveTerpilih.huruf}: ({driveTerpilih.label})
                   </span>
                 </div>
-                <span className="text-sekunder">
-                  {formatByte(driveTerpilih.terpakaiByte)} terpakai dari{' '}
-                  {formatByte(driveTerpilih.totalByte)} ({persenDrive}%) •{' '}
-                  {formatByte(driveTerpilih.bebasByte)} tersedia
-                </span>
+                <div className="flex flex-wrap items-center gap-3 tabular-nums text-sekunder">
+                  <span>
+                    {formatByte(driveTerpilih.terpakaiByte)} terpakai dari{' '}
+                    {formatByte(driveTerpilih.totalByte)} ({persenDrive}%)
+                  </span>
+                  <span className="inline-flex items-center gap-1 rounded-md bg-permukaan px-2 py-0.5 font-medium text-utama">
+                    <Database className="h-3 w-3 text-aksen-emerald" aria-hidden="true" />
+                    {formatByte(driveTerpilih.bebasByte)} tersedia
+                  </span>
+                </div>
               </div>
               <div className="mt-2 h-2 w-full overflow-hidden rounded-full bg-permukaan-2">
                 <div
@@ -539,18 +549,21 @@ export function HalamanDetektifStorage({
           <div className="space-y-6">
             <section className="space-y-4">
               <div>
-                <h2 className="text-base font-bold text-utama">Biang Kerok Umum</h2>
-                <p className="text-xs text-sekunder">
+                <h2 className="font-judul text-base font-bold text-utama">Biang Kerok Umum</h2>
+                <p className="font-judul text-xs text-sekunder">
                   Ringkasan lokasi penumpuk kapasitas pada Drive {hasilScan.driveRoot}.
                 </p>
               </div>
 
               <div className="grid grid-cols-1 gap-4 xl:grid-cols-3">
-                <div className="rounded-2xl border border-garis bg-permukaan p-4">
+                <div className="rounded-2xl border border-garis bg-permukaan p-4 shadow-xs">
                   <div className="mb-3 flex items-center justify-between gap-2">
-                    <h3 className="text-sm font-bold text-utama">
-                      File Sistem Besar Windows
-                    </h3>
+                    <div className="flex items-center gap-2">
+                      <ShieldAlert className="h-4 w-4 text-aksen-amber" aria-hidden="true" />
+                      <h3 className="font-judul text-sm font-bold text-utama">
+                        File Sistem Besar Windows
+                      </h3>
+                    </div>
                     <span className="rounded-full bg-permukaan-2 px-2 py-0.5 text-[11px] font-medium text-sekunder">
                       Baca-Saja
                     </span>
@@ -595,11 +608,14 @@ export function HalamanDetektifStorage({
                   </div>
                 </div>
 
-                <div className="rounded-2xl border border-garis bg-permukaan p-4">
+                <div className="rounded-2xl border border-garis bg-permukaan p-4 shadow-xs">
                   <div className="mb-3 flex items-center justify-between gap-2">
-                    <h3 className="text-sm font-bold text-utama">
-                      Top 5 Folder AppData
-                    </h3>
+                    <div className="flex items-center gap-2">
+                      <Layers className="h-4 w-4 text-aksen-biru" aria-hidden="true" />
+                      <h3 className="font-judul text-sm font-bold text-utama">
+                        Top 5 Folder AppData
+                      </h3>
+                    </div>
                     <span className="rounded-full bg-permukaan-2 px-2 py-0.5 text-[11px] font-medium text-sekunder">
                       Inspeksi
                     </span>
@@ -654,12 +670,17 @@ export function HalamanDetektifStorage({
                   )}
                 </div>
 
-                <div className="rounded-2xl border border-garis bg-permukaan p-4">
+                <div className="rounded-2xl border border-garis bg-permukaan p-4 shadow-xs">
                   <div className="mb-3 flex items-center justify-between gap-2">
-                    <h3 className="text-sm font-bold text-utama">
-                      Installer & Arsip Downloads (&gt; 50 MB)
-                    </h3>
-                    <Package className="h-4 w-4 text-aksen-biru" />
+                    <div className="flex items-center gap-2">
+                      <Package className="h-4 w-4 text-aksen-emerald" aria-hidden="true" />
+                      <h3 className="font-judul text-sm font-bold text-utama">
+                        Installer & Arsip Downloads
+                      </h3>
+                    </div>
+                    <span className="rounded-full bg-permukaan-2 px-2 py-0.5 text-[11px] font-medium text-sekunder">
+                      Lebih dari 50 MB
+                    </span>
                   </div>
 
                   {hasilScan.biangKerok.installerDownloads.length === 0 ? (
@@ -733,10 +754,10 @@ export function HalamanDetektifStorage({
               <section className="rounded-2xl border border-garis bg-permukaan p-5">
                 <div className="flex flex-wrap items-center justify-between gap-3 border-b border-garis pb-4">
                   <div>
-                    <h2 className="text-base font-bold text-utama">
+                    <h2 className="font-judul text-base font-bold text-utama">
                       Peta Folder Terbesar
                     </h2>
-                    <p className="text-xs text-sekunder">
+                    <p className="font-judul text-xs text-sekunder">
                       Klik folder untuk menelusuri isi terbesar. Penghapusan langsung hanya tersedia melalui Recycle Bin untuk file non-sistem.
                     </p>
                   </div>
@@ -745,9 +766,9 @@ export function HalamanDetektifStorage({
                     type="button"
                     onClick={() => setJejakPath((sebelumnya) => sebelumnya.slice(0, -1))}
                     disabled={jejakNavigasi.length <= 1}
-                    className="inline-flex items-center gap-1.5 rounded-xl border border-garis bg-permukaan-2/70 px-3 py-1.5 text-xs font-medium text-utama transition hover:bg-permukaan-2 disabled:cursor-not-allowed disabled:opacity-50"
+                    className="inline-flex cursor-pointer items-center gap-1.5 rounded-xl border border-garis bg-permukaan-2/70 px-3 py-1.5 text-xs font-medium text-utama transition hover:bg-permukaan-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-aksen-biru disabled:cursor-not-allowed disabled:opacity-50"
                   >
-                    <ArrowLeft className="h-3.5 w-3.5" />
+                    <ArrowLeft className="h-3.5 w-3.5" aria-hidden="true" />
                     Kembali ke Induk
                   </button>
                 </div>
@@ -932,7 +953,7 @@ export function HalamanDetektifStorage({
         deskripsi="File ini akan dipindahkan ke Recycle Bin Windows dan tidak dihapus permanen. Anda masih dapat memulihkannya dari Recycle Bin jika diperlukan."
         daftarItem={
           targetRecycle
-            ? [`${targetRecycle.nama} (${formatByte(targetRecycle.ukuranByte)}) — ${targetRecycle.path}`]
+            ? [`${targetRecycle.nama} (${formatByte(targetRecycle.ukuranByte)}): ${targetRecycle.path}`]
             : undefined
         }
         labelKonfirmasi="Pindah ke Recycle Bin"
