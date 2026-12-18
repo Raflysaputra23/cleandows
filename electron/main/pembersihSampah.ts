@@ -36,6 +36,7 @@ interface StatistikBersihFolder {
   berhasilByte: number;
   jumlahDihapus: number;
   jumlahDilewati: number;
+  error?: string;
 }
 
 const KATEGORI_GRACE_PERIOD = new Set<KategoriSampahId>(['user-temp', 'win-temp']);
@@ -64,6 +65,10 @@ function apakahErrorTerkunci(err: unknown): boolean {
 
 function formatPesanError(err: unknown): string {
   return err instanceof Error ? err.message : String(err);
+}
+
+function gabungPesanError(awal: string | undefined, tambahan: string): string {
+  return awal ? `${awal}; ${tambahan}` : tambahan;
 }
 
 function deduplikasiKategoriIds(kategoriIds: KategoriSampahId[]): KategoriSampahId[] {
@@ -100,6 +105,7 @@ async function bersihkanDaftarPathAman(opsi: {
   let berhasilByte = 0;
   let jumlahDihapus = 0;
   let jumlahDilewati = 0;
+  const daftarError = new Set<string>();
 
   for (const rootPath of opsi.definisi.daftarPath) {
     if (opsi.signal?.aborted) {
@@ -273,13 +279,21 @@ async function bersihkanDaftarPathAman(opsi: {
           if (ambilKodeError(err) === 'ENOENT') {
             continue;
           }
-          throw err;
+          // Simpan error non-terkunci tanpa membuang statistik file yang sudah terhapus
+          jumlahDilewati += 1;
+          daftarError.add(formatPesanError(err));
         }
       }
     }
   }
 
-  return { berhasilByte, jumlahDihapus, jumlahDilewati };
+  const pesanError = daftarError.size > 0 ? Array.from(daftarError).join('; ') : undefined;
+  return {
+    berhasilByte,
+    jumlahDihapus,
+    jumlahDilewati,
+    ...(pesanError ? { error: pesanError } : {}),
+  };
 }
 
 async function bersihkanWindowsUpdate(opsi: {
@@ -316,8 +330,11 @@ async function bersihkanWindowsUpdate(opsi: {
     hasil.berhasilByte = statistik.berhasilByte;
     hasil.jumlahDihapus = statistik.jumlahDihapus;
     hasil.jumlahDilewati = statistik.jumlahDilewati;
+    if (statistik.error) {
+      pesanError = gabungPesanError(pesanError, statistik.error);
+    }
   } catch (err) {
-    pesanError = formatPesanError(err);
+    pesanError = gabungPesanError(pesanError, formatPesanError(err));
   } finally {
     // Pastikan layanan Windows Update selalu kembali aktif bila sebelumnya dihentikan
     if (wuauservPerluDijalankanUlang) {
@@ -327,7 +344,7 @@ async function bersihkanWindowsUpdate(opsi: {
         });
       } catch (errStart) {
         const pesanStart = `Gagal menjalankan ulang wuauserv: ${formatPesanError(errStart)}`;
-        pesanError = pesanError ? `${pesanError}; ${pesanStart}` : pesanStart;
+        pesanError = gabungPesanError(pesanError, pesanStart);
       }
     }
   }
@@ -386,50 +403,29 @@ async function prosesSatuKategori(opsi: {
       pesanErrorPs = formatPesanError(err);
     }
 
-    try {
-      const statistik = await bersihkanDaftarPathAman(opsi);
-      return {
-        id: definisi.id,
-        nama: definisi.nama,
-        berhasilByte: statistik.berhasilByte,
-        jumlahDihapus: statistik.jumlahDihapus,
-        jumlahDilewati: statistik.jumlahDilewati,
-        ...(pesanErrorPs ? { error: pesanErrorPs } : {}),
-      };
-    } catch (err) {
-      const pesanGabung = pesanErrorPs
-        ? `${pesanErrorPs}; ${formatPesanError(err)}`
-        : formatPesanError(err);
-      return {
-        id: definisi.id,
-        nama: definisi.nama,
-        berhasilByte: 0,
-        jumlahDihapus: 0,
-        jumlahDilewati: 0,
-        error: pesanGabung,
-      };
-    }
-  }
-
-  try {
     const statistik = await bersihkanDaftarPathAman(opsi);
+    const pesanError = statistik.error
+      ? gabungPesanError(pesanErrorPs, statistik.error)
+      : pesanErrorPs;
     return {
       id: definisi.id,
       nama: definisi.nama,
       berhasilByte: statistik.berhasilByte,
       jumlahDihapus: statistik.jumlahDihapus,
       jumlahDilewati: statistik.jumlahDilewati,
-    };
-  } catch (err) {
-    return {
-      id: definisi.id,
-      nama: definisi.nama,
-      berhasilByte: 0,
-      jumlahDihapus: 0,
-      jumlahDilewati: 0,
-      error: formatPesanError(err),
+      ...(pesanError ? { error: pesanError } : {}),
     };
   }
+
+  const statistik = await bersihkanDaftarPathAman(opsi);
+  return {
+    id: definisi.id,
+    nama: definisi.nama,
+    berhasilByte: statistik.berhasilByte,
+    jumlahDihapus: statistik.jumlahDihapus,
+    jumlahDilewati: statistik.jumlahDilewati,
+    ...(statistik.error ? { error: statistik.error } : {}),
+  };
 }
 
 export async function bersihkanKategoriTerpilih(opsi: {

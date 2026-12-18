@@ -508,4 +508,129 @@ describe('pembersihSampah', () => {
     expect(hasil.hasilPerKategori).toHaveLength(0);
     expect(fs.existsSync(fileTemp)).toBe(true);
   });
+
+  it('mempertahankan statistik parsial dan error saat file melempar EIO di tengah pembersihan', async () => {
+    const rootDir = buatTempDirUji('cleandows-bersih-eio-');
+    const envPaths = buatEnvFixture(rootDir);
+    const sekarangMs = Date.UTC(2026, 11, 19, 10, 0, 0);
+    const waktuLamaMs = sekarangMs - GRACE_PERIOD_TEMP_MS - 60_000;
+
+    const file1 = path.join(envPaths.tempDir, 'a-sukses.tmp');
+    const file2 = path.join(envPaths.tempDir, 'b-rusak.tmp');
+    const file3 = path.join(envPaths.tempDir, 'c-sukses.tmp');
+    const byte1 = tulisFile(file1, 'pertama', waktuLamaMs);
+    tulisFile(file2, 'kedua', waktuLamaMs);
+    const byte3 = tulisFile(file3, 'ketiga-ok', waktuLamaMs);
+
+    const doDir = path.join(
+      envPaths.windowsDir,
+      'SoftwareDistribution',
+      'DeliveryOptimization',
+      'Cache',
+    );
+    const doFile1 = path.join(doDir, 'do-1.bin');
+    const doFile2 = path.join(doDir, 'do-2.bin');
+    const byteDo1 = tulisFile(doFile1, 'do-berhasil', waktuLamaMs);
+    tulisFile(doFile2, 'do-gagal', waktuLamaMs);
+
+    const hapusFileMock = vi.fn(async (targetPath: string) => {
+      const nama = path.basename(targetPath);
+      if (nama === 'b-rusak.tmp' || nama === 'do-2.bin') {
+        throw Object.assign(new Error(`gagal IO ${nama}`), { code: 'EIO' });
+      }
+      await fs.promises.unlink(targetPath);
+    });
+
+    const mockRunner = vi.fn<ExecFileRunner>().mockResolvedValue({ stdout: '', stderr: '' });
+
+    const hasil = await bersihkanKategoriTerpilih({
+      kategoriIds: ['user-temp', 'delivery-optimization'],
+      isAdmin: true,
+      envPaths,
+      sekarangMs,
+      deps: { runner: mockRunner, hapusFile: hapusFileMock },
+    });
+
+    const itemTemp = hasil.hasilPerKategori.find((item) => item.id === 'user-temp');
+    expect(itemTemp?.berhasilByte).toBe(byte1 + byte3);
+    expect(itemTemp?.jumlahDihapus).toBe(2);
+    expect(itemTemp?.jumlahDilewati).toBe(1);
+    expect(itemTemp?.error).toContain('gagal IO b-rusak.tmp');
+    expect(fs.existsSync(file1)).toBe(false);
+    expect(fs.existsSync(file2)).toBe(true);
+    expect(fs.existsSync(file3)).toBe(false);
+
+    const itemDo = hasil.hasilPerKategori.find((item) => item.id === 'delivery-optimization');
+    expect(itemDo?.berhasilByte).toBe(byteDo1);
+    expect(itemDo?.jumlahDihapus).toBe(1);
+    expect(itemDo?.jumlahDilewati).toBe(1);
+    expect(itemDo?.error).toContain('gagal IO do-2.bin');
+    expect(fs.existsSync(doFile1)).toBe(false);
+    expect(fs.existsSync(doFile2)).toBe(true);
+
+    expect(hasil.totalDibebaskanByte).toBe(byte1 + byte3 + byteDo1);
+    expect(hasil.totalFileDihapus).toBe(3);
+    expect(hasil.totalFileDilewati).toBe(2);
+  });
+
+  it('mempertahankan statistik parsial dan tetap menjalankan ulang wuauserv saat error EIO terjadi di windows-update', async () => {
+    const rootDir = buatTempDirUji('cleandows-bersih-wu-eio-');
+    const envPaths = buatEnvFixture(rootDir);
+    const wuDir = path.join(envPaths.windowsDir, 'SoftwareDistribution', 'Download');
+    const wuFile1 = path.join(wuDir, '1-berhasil.cab');
+    const wuFile2 = path.join(wuDir, '2-gagal.cab');
+    const byteWu1 = tulisFile(wuFile1, 'berhasil-wu');
+    tulisFile(wuFile2, 'gagal-wu');
+
+    const urutanAksi: string[] = [];
+    const mockRunner = vi.fn<ExecFileRunner>().mockImplementation(async (_file, args) => {
+      const skrip = dekodeSkrip(args);
+      if (skrip.includes('Get-Service -Name wuauserv')) {
+        urutanAksi.push('get-service');
+        return { stdout: 'Running', stderr: '' };
+      }
+      if (skrip.includes('Stop-Service -Name wuauserv -Force')) {
+        urutanAksi.push('stop-service');
+        return { stdout: '', stderr: '' };
+      }
+      if (skrip.includes('Start-Service -Name wuauserv')) {
+        urutanAksi.push('start-service');
+        return { stdout: '', stderr: '' };
+      }
+      return { stdout: '', stderr: '' };
+    });
+
+    const hapusFileMock = vi.fn(async (targetPath: string) => {
+      const nama = path.basename(targetPath);
+      if (nama === '2-gagal.cab') {
+        urutanAksi.push('hapus-eio');
+        throw Object.assign(new Error('disk EIO pada wu'), { code: 'EIO' });
+      }
+      await fs.promises.unlink(targetPath);
+      urutanAksi.push('hapus-sukses');
+    });
+
+    const hasil = await bersihkanKategoriTerpilih({
+      kategoriIds: ['windows-update'],
+      isAdmin: true,
+      envPaths,
+      deps: { runner: mockRunner, hapusFile: hapusFileMock },
+    });
+
+    expect(urutanAksi).toEqual([
+      'get-service',
+      'stop-service',
+      'hapus-sukses',
+      'hapus-eio',
+      'start-service',
+    ]);
+    const item = hasil.hasilPerKategori[0];
+    expect(item.berhasilByte).toBe(byteWu1);
+    expect(item.jumlahDihapus).toBe(1);
+    expect(item.jumlahDilewati).toBe(1);
+    expect(item.error).toContain('disk EIO pada wu');
+    expect(fs.existsSync(wuFile1)).toBe(false);
+    expect(fs.existsSync(wuFile2)).toBe(true);
+    expect(fs.existsSync(wuDir)).toBe(true);
+  });
 });
