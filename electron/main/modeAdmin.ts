@@ -5,28 +5,65 @@ import {
   type ExecFileRunner,
 } from './jembatanWindows';
 
+const POLA_BATAL_UAC = /\(1223\)|canceled by the user|cancelled by the user/i;
+
 function keBase64Utf8(teks: string): string {
   return Buffer.from(teks, 'utf8').toString('base64');
 }
 
+function kutipArgumenWindows(arg: string): string {
+  if (arg.length > 0 && !/[\s"]/.test(arg)) {
+    return arg;
+  }
+
+  // Kutip argumen sesuai aturan CommandLineToArgvW agar spasi, kutip ganda, dan backslash akhir tetap utuh
+  let hasil = '"';
+  let jumlahBackslash = 0;
+
+  for (let i = 0; i < arg.length; i += 1) {
+    const karakter = arg[i];
+    if (karakter === '\\') {
+      jumlahBackslash += 1;
+    } else if (karakter === '"') {
+      hasil += `${'\\'.repeat(jumlahBackslash * 2 + 1)}"`;
+      jumlahBackslash = 0;
+    } else {
+      hasil += `${'\\'.repeat(jumlahBackslash)}${karakter}`;
+      jumlahBackslash = 0;
+    }
+  }
+
+  hasil += `${'\\'.repeat(jumlahBackslash * 2)}"`;
+  return hasil;
+}
+
 function bangunSkripRelaunch(filePath: string, args: string[]): string {
-  // Sandikan setiap argumen via Base64 agar aman terhadap spasi, tanda kutip, dan Unicode
+  // Sandikan path dan string argumen via Base64 agar aman dari interpolasi shell
   const baris = [
     `$filePath = [System.Text.Encoding]::UTF8.GetString([System.Convert]::FromBase64String('${keBase64Utf8(filePath)}'))`,
   ];
 
+  let perintahStartProcess = 'Start-Process -FilePath $filePath -Verb RunAs -ErrorAction Stop';
   if (args.length > 0) {
-    const daftarBase64 = args.map((item) => `'${keBase64Utf8(item)}'`).join(', ');
-    baris.push(`$argBase64 = @(${daftarBase64})`);
+    const argString = args.map(kutipArgumenWindows).join(' ');
     baris.push(
-      '$argList = $argBase64 | ForEach-Object { [System.Text.Encoding]::UTF8.GetString([System.Convert]::FromBase64String($_)) }',
+      `$argString = [System.Text.Encoding]::UTF8.GetString([System.Convert]::FromBase64String('${keBase64Utf8(argString)}'))`,
     );
-    baris.push(
-      'Start-Process -FilePath $filePath -ArgumentList $argList -Verb RunAs -ErrorAction Stop',
-    );
-  } else {
-    baris.push('Start-Process -FilePath $filePath -Verb RunAs -ErrorAction Stop');
+    perintahStartProcess =
+      'Start-Process -FilePath $filePath -ArgumentList $argString -Verb RunAs -ErrorAction Stop';
   }
+
+  // Petakan Win32Exception 1223 (batal UAC) ke exit code 1223 agar tidak tergantung locale pesan error
+  baris.push(
+    'try {',
+    `  ${perintahStartProcess}`,
+    '} catch {',
+    '  if ($_.Exception.NativeErrorCode -eq 1223 -or ($_.Exception.InnerException -and $_.Exception.InnerException.NativeErrorCode -eq 1223)) {',
+    '    exit 1223',
+    '  }',
+    '  throw',
+    '}',
+  );
 
   return baris.join('\n');
 }
@@ -38,11 +75,11 @@ function apakahBatalUac(err: unknown): boolean {
       return true;
     }
     const gabungan = `${String(catatan.message ?? '')} ${String(catatan.stderr ?? '')}`;
-    if (/\b1223\b|canceled by the user|cancelled by the user/i.test(gabungan)) {
+    if (POLA_BATAL_UAC.test(gabungan)) {
       return true;
     }
   }
-  return /\b1223\b|canceled by the user|cancelled by the user/i.test(String(err));
+  return POLA_BATAL_UAC.test(String(err));
 }
 
 export async function cekStatusAdmin(deps?: {
