@@ -11,6 +11,7 @@
   --aksen-emerald: #10b981;
   --aksen-amber: #f59e0b;
   --aksen-merah: #ef4444;
+  --teks-tombol-amber: #020617;
   color-scheme: dark;
 }
 
@@ -22,9 +23,10 @@
   --warna-teks: #0f172a;
   --warna-teks-sekunder: #475569;
   --aksen-biru: #2563eb;
-  --aksen-emerald: #059669;
-  --aksen-amber: #d97706;
+  --aksen-emerald: #046c4e;
+  --aksen-amber: #92400e;
   --aksen-merah: #dc2626;
+  --teks-tombol-amber: #ffffff;
   color-scheme: light;
 }
 
@@ -39,26 +41,29 @@
   --color-aksen-emerald: var(--aksen-emerald);
   --color-aksen-amber: var(--aksen-amber);
   --color-aksen-merah: var(--aksen-merah);
+  --color-teks-tombol-amber: var(--teks-tombol-amber);
   --font-judul: "Space Grotesk", system-ui, -apple-system, sans-serif;
   --font-isi: "Poppins", system-ui, -apple-system, sans-serif;
 }
 
-html,
-body,
-#root {
-  height: 100%;
-  margin: 0;
-  background-color: var(--warna-latar);
-  color: var(--warna-teks);
-  font-family: var(--font-isi);
-  -webkit-font-smoothing: antialiased;
-}
+@layer base {
+  html,
+  body,
+  #root {
+    height: 100%;
+    margin: 0;
+    background-color: var(--warna-latar);
+    color: var(--warna-teks);
+    font-family: var(--font-isi);
+    -webkit-font-smoothing: antialiased;
+  }
 
-h1,
-h2,
-h3 {
-  font-family: var(--font-judul);
-  letter-spacing: -0.015em;
+  h1,
+  h2,
+  h3 {
+    font-family: var(--font-judul);
+    letter-spacing: -0.015em;
+  }
 }
 
 ::-webkit-scrollbar {

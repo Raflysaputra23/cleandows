@@ -486,9 +486,9 @@ export function HalamanRamStartup({
                       <button
                         type="button"
                         onClick={onMintaModeAdmin}
-                        className="mt-2 inline-flex items-center gap-1.5 rounded-lg border border-aksen-amber/40 bg-aksen-amber/15 px-3 py-1 text-xs font-semibold text-aksen-amber transition hover:bg-aksen-amber/25"
+                        className="mt-2 inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-aksen-amber/40 bg-aksen-amber/15 px-3 py-1 text-xs font-semibold text-aksen-amber transition hover:bg-aksen-amber/25 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-aksen-amber"
                       >
-                        <Shield className="h-3.5 w-3.5" />
+                        <Shield className="h-3.5 w-3.5" aria-hidden="true" />
                         Aktifkan Mode Admin
                       </button>
                     )}
@@ -498,9 +498,9 @@ export function HalamanRamStartup({
                   type="button"
                   onClick={() => setPesanErrorTutupApp(null)}
                   aria-label="Tutup pesan error penutupan"
-                  className="shrink-0 rounded-lg p-1 text-aksen-merah/80 transition hover:bg-aksen-merah/15 hover:text-aksen-merah"
+                  className="shrink-0 cursor-pointer rounded-lg p-1 text-aksen-merah/80 transition hover:bg-aksen-merah/15 hover:text-aksen-merah focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-aksen-merah"
                 >
-                  <X className="h-4 w-4" />
+                  <X className="h-4 w-4" aria-hidden="true" />
                 </button>
               </div>
             )}
@@ -515,9 +515,9 @@ export function HalamanRamStartup({
                   type="button"
                   onClick={() => setPesanStatusRam(null)}
                   aria-label="Tutup pesan status"
-                  className="shrink-0 rounded-lg p-1 text-aksen-emerald/80 transition hover:bg-aksen-emerald/15 hover:text-aksen-emerald"
+                  className="shrink-0 cursor-pointer rounded-lg p-1 text-aksen-emerald/80 transition hover:bg-aksen-emerald/15 hover:text-aksen-emerald focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-aksen-emerald"
                 >
-                  <X className="h-3.5 w-3.5" />
+                  <X className="h-3.5 w-3.5" aria-hidden="true" />
                 </button>
               </div>
             )}
@@ -680,9 +680,9 @@ export function HalamanRamStartup({
                 <button
                   type="button"
                   onClick={onMintaModeAdmin}
-                  className="inline-flex items-center gap-1.5 rounded-lg border border-aksen-amber/40 bg-aksen-amber/15 px-2.5 py-1 font-semibold text-aksen-amber transition hover:bg-aksen-amber/25"
+                  className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-aksen-amber/40 bg-aksen-amber/15 px-2.5 py-1 font-semibold text-aksen-amber transition hover:bg-aksen-amber/25 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-aksen-amber"
                 >
-                  <Shield className="h-3.5 w-3.5" />
+                  <Shield className="h-3.5 w-3.5" aria-hidden="true" />
                   Aktifkan Mode Admin
                 </button>
               </div>
@@ -775,7 +775,7 @@ export function HalamanRamStartup({
                           aria-label={`Ubah status startup ${item.nama}`}
                           disabled={terkunci || sedangMuatStartup || Boolean(sedangUbahStartupId)}
                           onClick={() => void tanganiToggleStartup(item)}
-                          className={`relative inline-flex h-6 w-11 shrink-0 items-center rounded-full transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-aksen-biru focus-visible:ring-offset-2 focus-visible:ring-offset-permukaan disabled:cursor-not-allowed disabled:opacity-50 ${
+                          className={`relative inline-flex h-6 w-11 shrink-0 cursor-pointer items-center rounded-full transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-aksen-biru focus-visible:ring-offset-2 focus-visible:ring-offset-permukaan disabled:cursor-not-allowed disabled:opacity-50 ${
                             item.aktif ? 'bg-aksen-emerald' : 'bg-permukaan-2'
                           }`}
                         >

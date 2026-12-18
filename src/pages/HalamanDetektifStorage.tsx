@@ -658,9 +658,9 @@ export function HalamanDetektifStorage({
                             <button
                               type="button"
                               onClick={() => void tanganiBukaExplorer(item.path)}
-                              className="inline-flex items-center gap-1.5 rounded-lg border border-garis bg-permukaan px-2.5 py-1 text-[11px] font-medium text-utama transition hover:bg-permukaan-2"
+                              className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-garis bg-permukaan px-2.5 py-1 text-[11px] font-medium text-utama transition hover:bg-permukaan-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-aksen-biru"
                             >
-                              <FolderOpen className="h-3.5 w-3.5" />
+                              <FolderOpen className="h-3.5 w-3.5" aria-hidden="true" />
                               Buka di Explorer
                             </button>
                           </div>
@@ -719,9 +719,9 @@ export function HalamanDetektifStorage({
                             <button
                               type="button"
                               onClick={() => void tanganiBukaExplorer(item.path)}
-                              className="inline-flex items-center gap-1.5 rounded-lg border border-garis bg-permukaan px-2.5 py-1 text-[11px] font-medium text-utama transition hover:bg-permukaan-2"
+                              className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-garis bg-permukaan px-2.5 py-1 text-[11px] font-medium text-utama transition hover:bg-permukaan-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-aksen-biru"
                             >
-                              <FolderOpen className="h-3.5 w-3.5" />
+                              <FolderOpen className="h-3.5 w-3.5" aria-hidden="true" />
                               Buka di Explorer
                             </button>
 
@@ -735,9 +735,9 @@ export function HalamanDetektifStorage({
                                     ukuranByte: item.ukuranByte,
                                   })
                                 }
-                                className="inline-flex items-center gap-1.5 rounded-lg border border-aksen-amber/40 bg-aksen-amber/10 px-2.5 py-1 text-[11px] font-semibold text-aksen-amber transition hover:bg-aksen-amber/20"
+                                className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-aksen-amber/40 bg-aksen-amber/10 px-2.5 py-1 text-[11px] font-semibold text-aksen-amber transition hover:bg-aksen-amber/20 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-aksen-amber"
                               >
-                                <Trash2 className="h-3.5 w-3.5" />
+                                <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
                                 Pindah ke Recycle Bin
                               </button>
                             )}
@@ -787,7 +787,7 @@ export function HalamanDetektifStorage({
                                 sebelumnya.slice(0, indeks),
                               )
                             }
-                            className={`rounded-md px-2 py-0.5 transition ${
+                            className={`cursor-pointer rounded-md px-2 py-0.5 transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-aksen-biru ${
                               adalahTerakhir
                                 ? 'bg-permukaan font-semibold text-utama'
                                 : 'text-sekunder hover:bg-permukaan hover:text-utama'
@@ -851,7 +851,7 @@ export function HalamanDetektifStorage({
                                       onClick={() =>
                                         setJejakPath((sebelumnya) => [...sebelumnya, item.path])
                                       }
-                                      className="truncate text-left text-sm font-semibold text-utama transition hover:text-aksen-biru"
+                                      className="cursor-pointer truncate rounded text-left text-sm font-semibold text-utama transition hover:text-aksen-biru focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-aksen-biru"
                                     >
                                       {item.nama}
                                     </button>
@@ -902,19 +902,19 @@ export function HalamanDetektifStorage({
                                   onClick={() =>
                                     setJejakPath((sebelumnya) => [...sebelumnya, item.path])
                                   }
-                                  className="inline-flex items-center gap-1 rounded-lg border border-aksen-biru/35 bg-aksen-biru/10 px-2.5 py-1.5 text-xs font-medium text-aksen-biru transition hover:bg-aksen-biru/20"
+                                  className="inline-flex cursor-pointer items-center gap-1 rounded-lg border border-aksen-biru/35 bg-aksen-biru/10 px-2.5 py-1.5 text-xs font-medium text-aksen-biru transition hover:bg-aksen-biru/20 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-aksen-biru"
                                 >
                                   Buka
-                                  <ChevronRight className="h-3.5 w-3.5" />
+                                  <ChevronRight className="h-3.5 w-3.5" aria-hidden="true" />
                                 </button>
                               )}
 
                               <button
                                 type="button"
                                 onClick={() => void tanganiBukaExplorer(item.path)}
-                                className="inline-flex items-center gap-1.5 rounded-lg border border-garis bg-permukaan px-2.5 py-1.5 text-xs font-medium text-utama transition hover:bg-permukaan-2"
+                                className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-garis bg-permukaan px-2.5 py-1.5 text-xs font-medium text-utama transition hover:bg-permukaan-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-aksen-biru"
                               >
-                                <FolderOpen className="h-3.5 w-3.5" />
+                                <FolderOpen className="h-3.5 w-3.5" aria-hidden="true" />
                                 Buka di Explorer
                               </button>
 
@@ -928,9 +928,9 @@ export function HalamanDetektifStorage({
                                       ukuranByte: item.ukuranByte,
                                     })
                                   }
-                                  className="inline-flex items-center gap-1.5 rounded-lg border border-aksen-amber/40 bg-aksen-amber/10 px-2.5 py-1.5 text-xs font-semibold text-aksen-amber transition hover:bg-aksen-amber/20"
+                                  className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-aksen-amber/40 bg-aksen-amber/10 px-2.5 py-1.5 text-xs font-semibold text-aksen-amber transition hover:bg-aksen-amber/20 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-aksen-amber"
                                 >
-                                  <Trash2 className="h-3.5 w-3.5" />
+                                  <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
                                   Pindah ke Recycle Bin
                                 </button>
                               )}
