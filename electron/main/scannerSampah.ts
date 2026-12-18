@@ -64,20 +64,35 @@ const SKRIP_RECYCLE_BIN = [
   "  if (-not ('CleandowsRecycleInfo' -as [type])) {",
   '    Add-Type -TypeDefinition $kode -ErrorAction Stop',
   '  }',
-  '  $info = New-Object CleandowsRecycleInfo+SHQUERYRBINFO',
-  '  $info.cbSize = [Runtime.InteropServices.Marshal]::SizeOf($info)',
-  '  $hr = [CleandowsRecycleInfo]::SHQueryRecycleBinW($null, [ref]$info)',
-  '  if ($hr -eq 0) {',
-  '    [PSCustomObject]@{ totalByte = [int64]$info.i64Size; jumlahFile = [int64]$info.i64NumItems } | ConvertTo-Json -Compress',
+  '  $daftarDrive = @([System.IO.DriveInfo]::GetDrives() | Where-Object { $_.DriveType -eq \'Fixed\' -and $_.IsReady })',
+  '  $totalByte = [int64]0',
+  '  $jumlahFile = [int64]0',
+  '  $adaSukses = $false',
+  '  foreach ($drive in $daftarDrive) {',
+  '    $info = New-Object CleandowsRecycleInfo+SHQUERYRBINFO',
+  '    $info.cbSize = [Runtime.InteropServices.Marshal]::SizeOf($info)',
+  '    $hr = [CleandowsRecycleInfo]::SHQueryRecycleBinW($drive.Name, [ref]$info)',
+  '    if ($hr -eq 0) {',
+  '      $totalByte += [int64]$info.i64Size',
+  '      $jumlahFile += [int64]$info.i64NumItems',
+  '      $adaSukses = $true',
+  '    }',
+  '  }',
+  '  if (-not $adaSukses) {',
+  "    throw 'SHQueryRecycleBinW gagal untuk semua drive.'",
+  '  }',
+  '  [PSCustomObject]@{ totalByte = $totalByte; jumlahFile = $jumlahFile } | ConvertTo-Json -Compress',
+  '} catch {',
+  '  $shell = New-Object -ComObject Shell.Application',
+  '  $ns = $shell.Namespace(0xA)',
+  '  if ($ns) {',
+  '    $items = @($ns.Items())',
+  '    $total = ($items | Measure-Object -Property Size -Sum).Sum',
+  '    if ($null -eq $total) { $total = 0 }',
+  '    [PSCustomObject]@{ totalByte = [int64]$total; jumlahFile = [int64]$items.Count } | ConvertTo-Json -Compress',
   '  } else {',
   '    [PSCustomObject]@{ totalByte = 0; jumlahFile = 0 } | ConvertTo-Json -Compress',
   '  }',
-  '} catch {',
-  '  $shell = New-Object -ComObject Shell.Application',
-  '  $items = @($shell.Namespace(0xA).Items())',
-  '  $total = ($items | Measure-Object -Property Size -Sum).Sum',
-  '  if ($null -eq $total) { $total = 0 }',
-  '  [PSCustomObject]@{ totalByte = [int64]$total; jumlahFile = [int64]$items.Count } | ConvertTo-Json -Compress',
   '}',
 ].join('\n');
 
@@ -292,9 +307,17 @@ async function pindaiDaftarPathAman(opsi: {
         }
 
         if (stats.isDirectory()) {
-          if (!hanyaPolaFile) {
-            tumpukanDir.push(fullPath);
+          if (hanyaPolaFile) {
+            continue;
           }
+          try {
+            if (await apakahTautanAtauReparse(fullPath, { lstat: lstatFn })) {
+              continue;
+            }
+          } catch {
+            continue;
+          }
+          tumpukanDir.push(fullPath);
           continue;
         }
 

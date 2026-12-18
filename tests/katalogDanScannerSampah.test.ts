@@ -466,4 +466,103 @@ describe('katalogSampah dan scannerSampah', () => {
     expect(peta.get('delivery-optimization')?.totalByte).toBe(1024);
     expect(peta.get('delivery-optimization')?.jumlahFile).toBe(2);
   });
+
+  it('mengenumerasi drive tetap untuk SHQueryRecycleBinW dengan fallback Shell.Application aman', async () => {
+    const rootDir = buatTempDirUji('cleandows-scan-rb-script-');
+    const envPaths = buatEnvFixture(rootDir);
+    let skripRecycleBin = '';
+
+    const mockRunner = vi.fn<ExecFileRunner>().mockImplementation(async (_file, args) => {
+      const skrip = Buffer.from(args[3], 'base64').toString('utf16le');
+      if (skrip.includes('SHQueryRecycleBinW')) {
+        skripRecycleBin = skrip;
+        return { stdout: JSON.stringify({ totalByte: 2048, jumlahFile: 4 }), stderr: '' };
+      }
+      return { stdout: '', stderr: '' };
+    });
+
+    const hasil = await pindaiSemuaSampah({
+      isAdmin: false,
+      envPaths,
+      deps: { runner: mockRunner },
+    });
+
+    expect(hasil.kategori.find((item) => item.id === 'recycle-bin')?.totalByte).toBe(2048);
+    expect(skripRecycleBin).toContain('[System.IO.DriveInfo]::GetDrives()');
+    expect(skripRecycleBin).toContain("DriveType -eq 'Fixed' -and $_.IsReady");
+    expect(skripRecycleBin).toContain('SHQueryRecycleBinW($drive.Name, [ref]$info)');
+    expect(skripRecycleBin).not.toContain('SHQueryRecycleBinW($null');
+    expect(skripRecycleBin).toContain('if (-not $adaSukses)');
+    expect(skripRecycleBin).toContain('$ns = $shell.Namespace(0xA)');
+    expect(skripRecycleBin).toContain('if ($ns)');
+  });
+
+  it('tetap memeriksa tautan atau reparse pada cabang fallthrough stats.isDirectory', async () => {
+    const rootDir = buatTempDirUji('cleandows-scan-fallthrough-');
+    const envPaths = buatEnvFixture(rootDir);
+    const byteSah = tulisFileUkuran(path.join(envPaths.tempDir, 'aman.tmp'), 111);
+    const dirTautanSamar = path.join(envPaths.tempDir, 'reparse-samar');
+    tulisFileUkuran(path.join(dirTautanSamar, 'tidak-boleh-dihitung.tmp'), 9000);
+
+    const readdirAsli = fs.promises.readdir.bind(fs.promises);
+    const lstatAsli = fs.promises.lstat.bind(fs.promises);
+    const pathTargetNorm = path.win32.resolve(dirTautanSamar).toLowerCase();
+    const pathTempNorm = path.win32.resolve(envPaths.tempDir).toLowerCase();
+    let hitunganLstatTarget = 0;
+
+    const readdirMock = (async (target: fs.PathLike, opts?: fs.ObjectEncodingOptions) => {
+      const targetNorm = path.win32.resolve(String(target)).toLowerCase();
+      if (targetNorm === pathTargetNorm) {
+        throw new Error('Tidak boleh membaca isi folder reparse');
+      }
+      if (targetNorm === pathTempNorm) {
+        return [
+          {
+            name: 'aman.tmp',
+            isDirectory: () => false,
+            isSymbolicLink: () => false,
+          },
+          {
+            name: 'reparse-samar',
+            isDirectory: () => false,
+            isSymbolicLink: () => false,
+          },
+        ] as unknown as fs.Dirent[];
+      }
+      return readdirAsli(target, opts as { withFileTypes: true });
+    }) as unknown as typeof fs.promises.readdir;
+
+    const lstatMock = (async (target: fs.PathLike, opts?: fs.StatOptions) => {
+      const targetNorm = path.win32.resolve(String(target)).toLowerCase();
+      if (targetNorm === pathTargetNorm) {
+        hitunganLstatTarget += 1;
+        const statsAsli = await lstatAsli(target, opts as undefined);
+        // Panggilan pertama mensimulasikan mismatch dirent/lstat, panggilan kedua terdeteksi sebagai reparse
+        if (hitunganLstatTarget >= 2) {
+          return Object.assign(Object.create(Object.getPrototypeOf(statsAsli)), statsAsli, {
+            isDirectory: () => true,
+            isSymbolicLink: () => true,
+            isFile: () => false,
+          });
+        }
+        return statsAsli;
+      }
+      return lstatAsli(target, opts as undefined);
+    }) as typeof fs.promises.lstat;
+
+    const hasil = await pindaiSemuaSampah({
+      isAdmin: false,
+      envPaths,
+      deps: {
+        runner: buatRunnerKosong(),
+        readdir: readdirMock,
+        lstat: lstatMock,
+      },
+    });
+
+    const hasilTemp = hasil.kategori.find((item) => item.id === 'user-temp');
+    expect(hasilTemp?.totalByte).toBe(byteSah);
+    expect(hasilTemp?.jumlahFile).toBe(1);
+    expect(hitunganLstatTarget).toBe(2);
+  });
 });
