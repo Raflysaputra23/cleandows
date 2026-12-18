@@ -39,11 +39,11 @@ function ambilEnv(sumber: NodeJS.ProcessEnv, ...daftarKunci: string[]): string |
 }
 
 function apakahUncAtauDevice(rawPath: string, normPath?: string): boolean {
-  const bersih = rawPath.trim();
-  if (bersih.startsWith('\\\\') || bersih.startsWith('//')) {
+  const bersih = rawPath.trim().replace(/\//g, '\\');
+  if (bersih.startsWith('\\\\')) {
     return true;
   }
-  return Boolean(normPath && normPath.startsWith('\\\\'));
+  return Boolean(normPath && normPath.replace(/\//g, '\\').startsWith('\\\\'));
 }
 
 function apakahDriveRoot(normPath: string): boolean {
@@ -170,7 +170,12 @@ export function validasiPathDiDalamRoot(rootPath: string, targetPath: string): b
 
   const rootNorm = normalisasiPathWindows(rootPath);
   const targetNorm = normalisasiPathWindows(targetPath);
-  if (!rootNorm || !targetNorm) {
+  if (
+    !rootNorm ||
+    !targetNorm ||
+    apakahUncAtauDevice(rootPath, rootNorm) ||
+    apakahUncAtauDevice(targetPath, targetNorm)
+  ) {
     return false;
   }
 
@@ -271,7 +276,12 @@ export function apakahDiDalamDirektoriAplikasi(targetPath: string, execPath: str
 
   const targetNorm = normalisasiPathWindows(targetPath);
   const execNorm = normalisasiPathWindows(execPath);
-  if (!targetNorm || !execNorm) {
+  if (
+    !targetNorm ||
+    !execNorm ||
+    apakahUncAtauDevice(targetPath, targetNorm) ||
+    apakahUncAtauDevice(execPath, execNorm)
+  ) {
     return false;
   }
 
@@ -281,6 +291,24 @@ export function apakahDiDalamDirektoriAplikasi(targetPath: string, execPath: str
   }
 
   return apakahSamaAtauDiDalam(dirAplikasi, targetNorm);
+}
+
+async function apakahAdaIndukTautan(
+  pathTerbaca: string,
+  lstatFn: typeof fs.promises.lstat,
+): Promise<boolean> {
+  let saatIni = path.win32.dirname(pathTerbaca);
+  while (true) {
+    const statsInduk = await lstatFn(saatIni);
+    if (statsInduk.isSymbolicLink()) {
+      return true;
+    }
+    const indukBerikutnya = path.win32.dirname(saatIni);
+    if (indukBerikutnya === saatIni) {
+      return false;
+    }
+    saatIni = indukBerikutnya;
+  }
 }
 
 export async function bolehPindahKeRecycleBin(
@@ -334,6 +362,18 @@ export async function bolehPindahKeRecycleBin(
       boleh: false,
       alasan: 'Hanya file biasa yang boleh dipindahkan ke Recycle Bin.',
     };
+  }
+
+  // Telusuri seluruh direktori induk hingga root drive agar junction pada induk ikut ditolak
+  try {
+    if (await apakahAdaIndukTautan(pathTerbaca, lstatFn)) {
+      return {
+        boleh: false,
+        alasan: 'Tautan simbolik atau junction pada direktori induk tidak diizinkan.',
+      };
+    }
+  } catch {
+    return { boleh: false, alasan: 'Direktori induk path tidak dapat diakses.' };
   }
 
   // Pastikan target asli pasca-resolusi tidak melarikan diri ke area terlarang

@@ -74,6 +74,8 @@ describe('penjagaKeamananPath', () => {
       'C:',
       '\\\\server\\share\\file',
       '//server/share/file',
+      '\\/server/share/file',
+      '/\\server/share/file',
       '\\\\?\\C:\\Windows\\System32',
       'C:\\Windows',
       'C:\\Windows\\System32',
@@ -129,6 +131,8 @@ describe('penjagaKeamananPath', () => {
     expect(validasiPathDiDalamRoot('C:\\TempRoot', 'C:\\TempRootLain\\a.log')).toBe(false);
     expect(validasiPathDiDalamRoot('C:\\TempRoot', 'D:\\TempRoot\\a.log')).toBe(false);
     expect(validasiPathDiDalamRoot('C:\\TempRoot', 'C:\\TempRoot')).toBe(false);
+    expect(validasiPathDiDalamRoot('\\/server/share', '\\/server/share/sub/a.log')).toBe(false);
+    expect(validasiPathDiDalamRoot('/\\server/share', '/\\server/share/sub/a.log')).toBe(false);
   });
 
   it('mendeteksi NTFS directory junction nyata via lstat dan mengabaikan folder normal', async () => {
@@ -174,6 +178,18 @@ describe('penjagaKeamananPath', () => {
         execPath,
       ),
     ).toBe(false);
+    expect(
+      apakahDiDalamDirektoriAplikasi(
+        '\\/server/share/app/app.dll',
+        '\\/server/share/app/Cleandows.exe',
+      ),
+    ).toBe(false);
+    expect(
+      apakahDiDalamDirektoriAplikasi(
+        '/\\server/share/app/app.dll',
+        '/\\server/share/app/Cleandows.exe',
+      ),
+    ).toBe(false);
   });
 
   it('menggerbangi bolehPindahKeRecycleBin terhadap direktori, junction, file sistem, UNC, dan folder pribadi', async () => {
@@ -212,7 +228,11 @@ describe('penjagaKeamananPath', () => {
     const fileDownloadsAman = path.join(downloadsDir, 'setup.exe');
     const folderTarget = path.join(downloadsDir, 'subfolder');
     const luarTarget = path.join(rootFixture, 'luar-aman');
+    const subLuarTarget = path.join(luarTarget, 'sub');
+    const fileDiProyekLuar = path.join(luarTarget, 'file-proyek.ts');
+    const fileNestedDiProyekLuar = path.join(subLuarTarget, 'nested.ts');
     const junctionDiDownloads = path.join(downloadsDir, 'junction-keluar');
+    const junctionKeDocuments = path.join(downloadsDir, 'junction-ke-documents');
 
     for (const berkas of [
       fileWindows,
@@ -229,8 +249,11 @@ describe('penjagaKeamananPath', () => {
     }
 
     fs.mkdirSync(folderTarget, { recursive: true });
-    fs.mkdirSync(luarTarget, { recursive: true });
+    fs.mkdirSync(subLuarTarget, { recursive: true });
+    fs.writeFileSync(fileDiProyekLuar, 'kode proyek', 'utf8');
+    fs.writeFileSync(fileNestedDiProyekLuar, 'kode nested', 'utf8');
     fs.symlinkSync(luarTarget, junctionDiDownloads, 'junction');
+    fs.symlinkSync(documentsDir, junctionKeDocuments, 'junction');
 
     const envFixture: EnvPaths = {
       userProfile,
@@ -245,6 +268,9 @@ describe('penjagaKeamananPath', () => {
     const daftarDitolak = [
       folderTarget,
       junctionDiDownloads,
+      path.join(junctionDiDownloads, 'file-proyek.ts'),
+      path.join(junctionDiDownloads, 'sub', 'nested.ts'),
+      path.join(junctionKeDocuments, 'skripsi.docx'),
       fileWindows,
       fileProgramFiles,
       fileProgramFilesX86,
@@ -261,6 +287,8 @@ describe('penjagaKeamananPath', () => {
       'C:\\pagefile.sys',
       'C:\\swapfile.sys',
       '\\\\server\\share\\setup.exe',
+      '\\/server/share/setup.exe',
+      '/\\server/share/setup.exe',
       path.join(downloadsDir, 'tidak-ada.exe'),
     ];
 
