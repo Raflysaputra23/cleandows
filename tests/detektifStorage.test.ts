@@ -564,4 +564,28 @@ describe('detektifStorage', () => {
     expect(biangKerok.topAppData[0]?.ukuranByte).toBe(byteDocker);
     expect(daftarPersenBiangKerok).toContain(100);
   });
+
+  it('tidak membocorkan AppData maupun Downloads milik drive lain saat memindai drive terpisah', async () => {
+    const rootUji = buatTempDirUji('cleandows-lintas-drive-');
+    const driveC = path.join(rootUji, 'DriveC');
+    const driveD = path.join(rootUji, 'DriveD');
+    const envDiC = buatEnvFixture(driveC);
+
+    tulisFile(path.join(envDiC.localAppData, 'MuMuPlayer', 'disk.vdi'), Buffer.alloc(4096, 1));
+    await buatFileUkuranCepat(
+      path.join(envDiC.userProfile, 'Downloads', 'installer-besar.exe'),
+      BATAS_INSTALLER_BESAR_BYTE + 1024,
+    );
+    tulisFile(path.join(driveD, 'DataKuliah', 'video.mp4'), Buffer.alloc(2048, 2));
+
+    const hasilD = await pindaiBiangKerokUmum({
+      driveRoot: driveD,
+      envPaths: envDiC,
+    });
+
+    expect(hasilD.topAppData).toEqual([]);
+    expect(hasilD.installerDownloads).toEqual([]);
+    expect(hasilD.appDataDiDriveLain).toBeTruthy();
+    expect(hasilD.downloadsDiDriveLain).toBeTruthy();
+  });
 });

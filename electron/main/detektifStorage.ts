@@ -97,6 +97,28 @@ function validasiPathInputLokal(targetPath: string, pesanKosong: string): string
   return bersih;
 }
 
+function apakahDiDalamDriveScan(targetPath: string, driveRoot: string): boolean {
+  const targetNorm = normalisasiPathWindows(targetPath);
+  const rootNorm = normalisasiPathWindows(driveRoot);
+  if (!targetNorm || !rootNorm) {
+    return false;
+  }
+  if (targetNorm === rootNorm) {
+    return true;
+  }
+  const prefix = rootNorm.endsWith('\\') ? rootNorm : `${rootNorm}\\`;
+  return targetNorm.startsWith(prefix);
+}
+
+function ambilRootDrivePath(targetPath: string): string | undefined {
+  const norm = normalisasiPathWindows(targetPath);
+  const cocok = /^([a-z]):\\/.exec(norm);
+  if (cocok) {
+    return `${cocok[1].toUpperCase()}:\\`;
+  }
+  return undefined;
+}
+
 function normalisasiRootDrive(driveRoot: string): string {
   const bersih = validasiPathInputLokal(driveRoot, 'Path root drive tidak valid atau kosong.');
   const siapResolve = /^[a-zA-Z]:$/.test(bersih) ? `${bersih}\\` : bersih;
@@ -459,6 +481,7 @@ async function pindaiFileSistem(
 }
 
 async function pindaiTopAppData(
+  driveRoot: string,
   envPaths: EnvPaths,
   signal?: AbortSignal,
   pohonTerpindai?: NodeStorage,
@@ -468,10 +491,14 @@ async function pindaiTopAppData(
 
   for (const kandidat of [envPaths.localAppData, envPaths.appData]) {
     const norm = normalisasiPathWindows(kandidat);
-    if (norm && !sudahAda.has(norm)) {
+    if (norm && !sudahAda.has(norm) && apakahDiDalamDriveScan(kandidat, driveRoot)) {
       sudahAda.add(norm);
       daftarFolderInduk.push(path.win32.resolve(kandidat));
     }
+  }
+
+  if (daftarFolderInduk.length === 0) {
+    return [];
   }
 
   const semuaSubfolder: NodeStorage[] = [];
@@ -564,10 +591,14 @@ async function pindaiTopAppData(
 }
 
 async function pindaiInstallerDownloads(
+  driveRoot: string,
   envPaths: EnvPaths,
   signal?: AbortSignal,
 ): Promise<ItemInstallerDownloads[]> {
   const downloadsDir = path.win32.join(envPaths.userProfile, 'Downloads');
+  if (!apakahDiDalamDriveScan(downloadsDir, driveRoot)) {
+    return [];
+  }
 
   try {
     if (await apakahTautanAtauReparse(downloadsDir)) {
@@ -734,6 +765,8 @@ export async function pindaiBiangKerokUmum(opsi: {
   fileSistem: ItemBiangKerok[];
   topAppData: NodeStorage[];
   installerDownloads: ItemInstallerDownloads[];
+  appDataDiDriveLain?: string;
+  downloadsDiDriveLain?: string;
 }> {
   const driveSiap = normalisasiRootDrive(opsi.driveRoot);
   if (opsi.signal?.aborted) {
@@ -745,18 +778,33 @@ export async function pindaiBiangKerokUmum(opsi: {
   }
 
   const envPaths = opsi.envPaths ?? ambilEnvPathsWindows();
+  const downloadsDir = path.win32.join(envPaths.userProfile, 'Downloads');
+  const daftarKandidatAppData = [envPaths.localAppData, envPaths.appData].filter(Boolean);
+  const adaAppDataDiDrive = daftarKandidatAppData.some((kandidat) =>
+    apakahDiDalamDriveScan(kandidat, driveSiap),
+  );
+  const adaDownloadsDiDrive = apakahDiDalamDriveScan(downloadsDir, driveSiap);
+
+  const appDataDiDriveLain = !adaAppDataDiDrive
+    ? daftarKandidatAppData.map((p) => ambilRootDrivePath(p)).find(Boolean)
+    : undefined;
+  const downloadsDiDriveLain = !adaDownloadsDiDrive
+    ? ambilRootDrivePath(downloadsDir)
+    : undefined;
 
   opsi.onProgress?.({
     tahap: 'biang-kerok',
-    labelAktif: 'Menganalisis file sistem & folder AppData...',
+    labelAktif: adaAppDataDiDrive
+      ? 'Menganalisis file sistem & folder AppData...'
+      : 'Menganalisis file sistem & ringkasan drive...',
     persen: 94,
     terhitungByte: opsi.pohonTerpindai?.ukuranByte,
   });
 
   const [fileSistem, topAppData, installerDownloads] = await Promise.all([
     pindaiFileSistem(driveSiap, opsi.signal, opsi.pohonTerpindai),
-    pindaiTopAppData(envPaths, opsi.signal, opsi.pohonTerpindai),
-    pindaiInstallerDownloads(envPaths, opsi.signal),
+    pindaiTopAppData(driveSiap, envPaths, opsi.signal, opsi.pohonTerpindai),
+    pindaiInstallerDownloads(driveSiap, envPaths, opsi.signal),
   ]);
 
   if (!opsi.signal?.aborted) {
@@ -772,6 +820,8 @@ export async function pindaiBiangKerokUmum(opsi: {
     fileSistem,
     topAppData,
     installerDownloads,
+    ...(appDataDiDriveLain ? { appDataDiDriveLain } : {}),
+    ...(downloadsDiDriveLain ? { downloadsDiDriveLain } : {}),
   };
 }
 

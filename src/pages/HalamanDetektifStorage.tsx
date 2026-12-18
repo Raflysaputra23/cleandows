@@ -537,7 +537,7 @@ export function HalamanDetektifStorage({
               <div>
                 <h2 className="text-base font-bold text-utama">Biang Kerok Umum</h2>
                 <p className="text-xs text-sekunder">
-                  Ringkasan lokasi yang paling sering menghabiskan kapasitas penyimpanan di drive Windows.
+                  Ringkasan lokasi penumpuk kapasitas pada Drive {hasilScan.driveRoot}.
                 </p>
               </div>
 
@@ -603,7 +603,9 @@ export function HalamanDetektifStorage({
 
                   {hasilScan.biangKerok.topAppData.length === 0 ? (
                     <p className="rounded-xl border border-dashed border-garis p-4 text-center text-xs text-sekunder">
-                      Tidak ada folder AppData besar yang terdeteksi.
+                      {hasilScan.biangKerok.appDataDiDriveLain
+                        ? `Folder AppData berada di Drive ${hasilScan.biangKerok.appDataDiDriveLain}, tidak dipindai saat memilih Drive ${hasilScan.driveRoot}.`
+                        : 'Tidak ada folder AppData besar yang terdeteksi.'}
                     </p>
                   ) : (
                     <div className="space-y-2.5">
@@ -658,7 +660,9 @@ export function HalamanDetektifStorage({
 
                   {hasilScan.biangKerok.installerDownloads.length === 0 ? (
                     <p className="rounded-xl border border-dashed border-garis p-4 text-center text-xs text-sekunder">
-                      Tidak ada installer atau arsip besar di folder Downloads.
+                      {hasilScan.biangKerok.downloadsDiDriveLain
+                        ? `Folder Downloads berada di Drive ${hasilScan.biangKerok.downloadsDiDriveLain}, tidak dipindai saat memilih Drive ${hasilScan.driveRoot}.`
+                        : 'Tidak ada installer atau arsip besar di folder Downloads.'}
                     </p>
                   ) : (
                     <div className="space-y-2.5">

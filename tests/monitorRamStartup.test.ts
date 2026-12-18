@@ -329,8 +329,49 @@ describe('monitorRamStartup', () => {
 
     expect(hasilPaksa.status).toBe('ditutup');
     const skripPaksa = decodeCommand(runnerPaksa.mock.calls[1][1]);
-    expect(skripPaksa).toContain('Stop-Process');
-    expect(skripPaksa).toContain('-Force');
+    expect(skripPaksa).toContain('Stop-Process -Id $p.Id -Force');
+    expect(skripPaksa).toContain('Get-Process -Id $cekIds');
+
+    const runnerPerluAdmin = vi
+      .fn<ExecFileRunner>()
+      .mockResolvedValueOnce({
+        stdout: JSON.stringify([{ Id: 5003, ProcessName: 'mumuplayer', SessionId: 1 }]),
+        stderr: '',
+      })
+      .mockResolvedValueOnce({
+        stdout: 'perluAdmin',
+        stderr: '',
+      });
+
+    const hasilPerluAdmin = await tutupAplikasiAman({
+      pids: [5003],
+      mode: 'paksa',
+      namaAplikasiDiharapkan: 'mumuplayer',
+      deps: { runner: runnerPerluAdmin },
+    });
+    expect(hasilPerluAdmin.status).toBe('gagal');
+    expect(hasilPerluAdmin.perluAdmin).toBe(true);
+    expect(hasilPerluAdmin.pesan).toContain('Mode Admin');
+
+    const runnerMasihAktifPaksa = vi
+      .fn<ExecFileRunner>()
+      .mockResolvedValueOnce({
+        stdout: JSON.stringify([{ Id: 5004, ProcessName: 'mumuplayer', SessionId: 1 }]),
+        stderr: '',
+      })
+      .mockResolvedValueOnce({
+        stdout: 'masihAktif',
+        stderr: '',
+      });
+
+    const hasilMasihAktifPaksa = await tutupAplikasiAman({
+      pids: [5004],
+      mode: 'paksa',
+      namaAplikasiDiharapkan: 'mumuplayer',
+      deps: { runner: runnerMasihAktifPaksa },
+    });
+    expect(hasilMasihAktifPaksa.status).toBe('masihAktif');
+    expect(hasilMasihAktifPaksa.pesan).toContain('ditutup paksa');
   });
 
   it('mengembalikan gagal saat Stop-Process mode paksa melempar error', async () => {
@@ -349,6 +390,7 @@ describe('monitorRamStartup', () => {
     });
 
     expect(hasil.status).toBe('gagal');
+    expect(hasil.perluAdmin).toBe(true);
     expect(hasil.pesan).toContain('Access is denied');
   });
 

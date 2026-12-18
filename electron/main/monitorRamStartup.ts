@@ -386,9 +386,16 @@ export async function tutupAplikasiAman(opsi: {
           ...blokValidasiAman,
           `$batas = [DateTime]::UtcNow.AddMilliseconds(${tungguMs})`,
           '$cekIds = @()',
+          '$terkirimTutup = $false',
           'foreach ($p in $amanProcs) {',
-          '  try { $null = $p.CloseMainWindow() } catch {}',
+          '  try {',
+          '    if ($p.MainWindowHandle -ne [IntPtr]::Zero -and $p.CloseMainWindow()) { $terkirimTutup = $true }',
+          '  } catch {}',
           '  $cekIds += $p.Id',
+          '}',
+          'if ($cekIds.Count -gt 0 -and -not $terkirimTutup) {',
+          "  'masihAktif'",
+          '  exit 0',
           '}',
           '$masihHidup = $false',
           'if ($cekIds.Count -gt 0) {',
@@ -407,11 +414,41 @@ export async function tutupAplikasiAman(opsi: {
         ].join('\n')
       : [
           ...blokValidasiAman,
-          'if ($amanProcs.Count -gt 0) {',
-          '  $amanIds = @($amanProcs | ForEach-Object { $_.Id })',
-          '  Stop-Process -Id $amanIds -Force -ErrorAction Stop',
+          '$aksesDitolak = $false',
+          '$errorLain = $null',
+          '$cekIds = @()',
+          'foreach ($p in $amanProcs) {',
+          '  $cekIds += $p.Id',
+          '  try {',
+          '    Stop-Process -Id $p.Id -Force -ErrorAction Stop',
+          '  } catch {',
+          '    $masihAda = Get-Process -Id $p.Id -ErrorAction SilentlyContinue',
+          '    if ($null -eq $masihAda) { continue }',
+          '    $msg = $_.Exception.Message',
+          '    if ($_.Exception -is [System.ComponentModel.Win32Exception] -or $msg -match "Access is denied|UnauthorizedAccess|denied|ditolak|privilege") {',
+          '      $aksesDitolak = $true',
+          '    } elseif ($null -eq $errorLain) {',
+          '      $errorLain = $msg',
+          '    }',
+          '  }',
           '}',
-          "'ditutup'",
+          "if ($aksesDitolak) { 'perluAdmin'; exit 0 }",
+          'if ($null -ne $errorLain) { throw $errorLain }',
+          '$masihHidup = $false',
+          'if ($cekIds.Count -gt 0) {',
+          '  $batas = [DateTime]::UtcNow.AddMilliseconds(1500)',
+          '  do {',
+          '    $aktif = @(Get-Process -Id $cekIds -ErrorAction SilentlyContinue)',
+          '    if ($aktif.Count -eq 0) {',
+          '      $masihHidup = $false',
+          '      break',
+          '    }',
+          '    $masihHidup = $true',
+          '    if ([DateTime]::UtcNow -ge $batas) { break }',
+          '    Start-Sleep -Milliseconds 150',
+          '  } while ($true)',
+          '}',
+          "if ($masihHidup) { 'masihAktif' } else { 'ditutup' }",
         ].join('\n');
 
   try {
@@ -426,10 +463,21 @@ export async function tutupAplikasiAman(opsi: {
         pesan: 'Proses sistem atau proses dilindungi tidak boleh ditutup.',
       };
     }
+    if (status === 'perluAdmin') {
+      return {
+        status: 'gagal',
+        perluAdmin: true,
+        pesan:
+          'Akses ditolak (Access is denied). Proses ini berjalan dengan hak Administrator — aktifkan Mode Admin di Cleandows untuk menutupnya.',
+      };
+    }
     if (status === 'masihAktif') {
       return {
         status: 'masihAktif',
-        pesan: 'Aplikasi masih berjalan setelah diminta menutup secara halus.',
+        pesan:
+          opsi.mode === 'paksa'
+            ? 'Proses masih aktif setelah ditutup paksa. Aplikasi kemungkinan dilindungi atau dijalankan ulang oleh launcher/service pendampingnya.'
+            : 'Aplikasi masih berjalan setelah diminta menutup secara halus.',
       };
     }
     if (status === 'ditutup') {
@@ -444,9 +492,13 @@ export async function tutupAplikasiAman(opsi: {
     };
   } catch (err) {
     const pesanError = formatPesanErrorPowershell(err);
+    const perluAdmin = /access is denied|unauthorizedaccess|akses ditolak/i.test(pesanError);
     return {
       status: 'gagal',
-      pesan: `Gagal menutup aplikasi: ${pesanError}`,
+      ...(perluAdmin ? { perluAdmin: true } : {}),
+      pesan: perluAdmin
+        ? `Gagal menutup aplikasi (${pesanError}). Aktifkan Mode Admin di Cleandows untuk menutup proses ini.`
+        : `Gagal menutup aplikasi: ${pesanError}`,
     };
   }
 }

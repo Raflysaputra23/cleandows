@@ -11,6 +11,7 @@ import {
   Power,
   RefreshCw,
   Shield,
+  X,
   XCircle,
 } from 'lucide-react';
 import { formatByte } from '@shared/formatUkuran';
@@ -49,7 +50,11 @@ export function HalamanRamStartup({
   const [tampilkanSistem, setTampilkanSistem] = useState(false);
   const [grupTerbuka, setGrupTerbuka] = useState<Set<string>>(new Set());
   const [sedangMuatRam, setSedangMuatRam] = useState(false);
-  const [pesanErrorRam, setPesanErrorRam] = useState<string | null>(null);
+  const [pesanErrorMuatRam, setPesanErrorMuatRam] = useState<string | null>(null);
+  const [pesanErrorTutupApp, setPesanErrorTutupApp] = useState<{
+    pesan: string;
+    perluAdmin?: boolean;
+  } | null>(null);
   const [pesanStatusRam, setPesanStatusRam] = useState<string | null>(null);
   const [modalTutup, setModalTutup] = useState<StateModalTutup | null>(null);
   const [sedangMenutupApp, setSedangMenutupApp] = useState(false);
@@ -59,6 +64,7 @@ export function HalamanRamStartup({
   const [sedangUbahStartupId, setSedangUbahStartupId] = useState<string | null>(null);
   const [pesanErrorStartup, setPesanErrorStartup] = useState<string | null>(null);
 
+  const kontainerGulirRef = useRef<HTMLDivElement | null>(null);
   const sedangFetchRamRef = useRef(false);
   // Pakai ref agar perubahan status muat tidak memicu effect fetch ulang secara ganda
   const sudahMuatStartupRef = useRef(false);
@@ -76,9 +82,9 @@ export function HalamanRamStartup({
       const snapshot = await window.cleandowsApi.ambilSnapshotRam();
       setInfoRam(snapshot.infoRam);
       setDaftarGrup(snapshot.daftarGrup);
-      setPesanErrorRam(null);
+      setPesanErrorMuatRam(null);
     } catch (err) {
-      setPesanErrorRam(
+      setPesanErrorMuatRam(
         err instanceof Error ? err.message : 'Gagal memuat snapshot penggunaan RAM.',
       );
     } finally {
@@ -185,7 +191,7 @@ export function HalamanRamStartup({
 
     const target = modalTutup;
     setSedangMenutupApp(true);
-    setPesanErrorRam(null);
+    setPesanErrorTutupApp(null);
     setPesanStatusRam(null);
 
     try {
@@ -207,11 +213,14 @@ export function HalamanRamStartup({
           if (pidSegar.length === 0) {
             setModalTutup(null);
             setPesanStatusRam(`${target.namaAplikasi} berhasil ditutup.`);
+            kontainerGulirRef.current?.scrollTo({ top: 0, behavior: 'smooth' });
             return;
           }
           setModalTutup({
             ...target,
             pids: pidSegar,
+            jumlahProses: grupSegar?.jumlahProses ?? pidSegar.length,
+            totalMemoryByte: grupSegar?.totalMemoryByte ?? target.totalMemoryByte,
             mode: 'paksa',
           });
         } catch {
@@ -230,17 +239,20 @@ export function HalamanRamStartup({
           hasil.pesan || `${target.namaAplikasi} berhasil ditutup.`,
         );
       } else {
-        setPesanErrorRam(
-          hasil.pesan || `Tidak dapat menutup ${target.namaAplikasi}.`,
-        );
+        setPesanErrorTutupApp({
+          pesan: hasil.pesan || `Tidak dapat menutup ${target.namaAplikasi}.`,
+          perluAdmin: hasil.perluAdmin,
+        });
       }
 
+      kontainerGulirRef.current?.scrollTo({ top: 0, behavior: 'smooth' });
       await muatSnapshotRam(false);
     } catch (err) {
       setModalTutup(null);
-      setPesanErrorRam(
-        err instanceof Error ? err.message : 'Gagal menutup aplikasi.',
-      );
+      setPesanErrorTutupApp({
+        pesan: err instanceof Error ? err.message : 'Gagal menutup aplikasi.',
+      });
+      kontainerGulirRef.current?.scrollTo({ top: 0, behavior: 'smooth' });
     } finally {
       setSedangMenutupApp(false);
     }
@@ -297,7 +309,10 @@ export function HalamanRamStartup({
 
   return (
     <div className="flex h-full flex-col">
-      <div className="flex-1 space-y-5 overflow-y-auto p-6 pb-8">
+      <div
+        ref={kontainerGulirRef}
+        className="flex-1 space-y-5 overflow-y-auto p-6 pb-8"
+      >
         <section className="space-y-4">
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div>
@@ -411,20 +426,62 @@ export function HalamanRamStartup({
 
         {subTab === 'ram' && (
           <section className="space-y-3">
-            {pesanErrorRam && (
+            {pesanErrorMuatRam && (
               <div className="flex items-start gap-3 rounded-2xl border border-aksen-merah/30 bg-aksen-merah/10 p-4 text-sm text-aksen-merah">
                 <AlertCircle className="mt-0.5 h-5 w-5 shrink-0" />
                 <div>
-                  <p className="font-semibold">Kendala Memuat / Menutup Proses</p>
-                  <p className="mt-0.5 text-xs leading-relaxed">{pesanErrorRam}</p>
+                  <p className="font-semibold">Kendala Memuat Snapshot RAM</p>
+                  <p className="mt-0.5 text-xs leading-relaxed">{pesanErrorMuatRam}</p>
                 </div>
               </div>
             )}
 
+            {pesanErrorTutupApp && (
+              <div className="flex items-start justify-between gap-3 rounded-2xl border border-aksen-merah/30 bg-aksen-merah/10 p-4 text-sm text-aksen-merah">
+                <div className="flex items-start gap-3">
+                  <AlertCircle className="mt-0.5 h-5 w-5 shrink-0" />
+                  <div>
+                    <p className="font-semibold">Gagal Menutup Aplikasi</p>
+                    <p className="mt-0.5 text-xs leading-relaxed">
+                      {pesanErrorTutupApp.pesan}
+                    </p>
+                    {pesanErrorTutupApp.perluAdmin && !isAdmin && (
+                      <button
+                        type="button"
+                        onClick={onMintaModeAdmin}
+                        className="mt-2 inline-flex items-center gap-1.5 rounded-lg border border-aksen-amber/40 bg-aksen-amber/15 px-3 py-1 text-xs font-semibold text-aksen-amber transition hover:bg-aksen-amber/25"
+                      >
+                        <Shield className="h-3.5 w-3.5" />
+                        Aktifkan Mode Admin
+                      </button>
+                    )}
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setPesanErrorTutupApp(null)}
+                  aria-label="Tutup pesan error penutupan"
+                  className="shrink-0 rounded-lg p-1 text-aksen-merah/80 transition hover:bg-aksen-merah/15 hover:text-aksen-merah"
+                >
+                  <X className="h-4 w-4" />
+                </button>
+              </div>
+            )}
+
             {pesanStatusRam && (
-              <div className="flex items-center gap-3 rounded-2xl border border-aksen-emerald/35 bg-aksen-emerald/10 px-4 py-3 text-xs font-medium text-aksen-emerald">
-                <CheckCircle2 className="h-4 w-4 shrink-0" />
-                <span>{pesanStatusRam}</span>
+              <div className="flex items-center justify-between gap-3 rounded-2xl border border-aksen-emerald/35 bg-aksen-emerald/10 px-4 py-3 text-xs font-medium text-aksen-emerald">
+                <div className="flex items-center gap-3">
+                  <CheckCircle2 className="h-4 w-4 shrink-0" />
+                  <span>{pesanStatusRam}</span>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setPesanStatusRam(null)}
+                  aria-label="Tutup pesan status"
+                  className="shrink-0 rounded-lg p-1 text-aksen-emerald/80 transition hover:bg-aksen-emerald/15 hover:text-aksen-emerald"
+                >
+                  <X className="h-3.5 w-3.5" />
+                </button>
               </div>
             )}
 
@@ -682,7 +739,7 @@ export function HalamanRamStartup({
         }
         deskripsi={
           modalTutup?.mode === 'paksa'
-            ? 'Aplikasi belum menutup setelah permintaan tutup halus. Menutup paksa akan langsung menghentikan seluruh prosesnya.'
+            ? 'Aplikasi belum menutup setelah permintaan tutup halus (beberapa emulator atau aplikasi tray memang memunculkan jendela saat diminta keluar). Menutup paksa akan menghentikan prosesnya secara langsung.'
             : 'Tutup aplikasi ini? Simpan pekerjaanmu dulu agar data tidak hilang.'
         }
         daftarItem={

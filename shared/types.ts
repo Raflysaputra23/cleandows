@@ -132,6 +132,8 @@ export interface HasilDetektifStorage {
     fileSistem: ItemBiangKerok[];
     topAppData: NodeStorage[];
     installerDownloads: ItemInstallerDownloads[];
+    appDataDiDriveLain?: string;
+    downloadsDiDriveLain?: string;
   };
   pohonRoot: NodeStorage;
   dibatalkan: boolean;
@@ -164,6 +166,7 @@ export interface GrupProsesRam {
 export interface HasilTutupAplikasi {
   status: 'ditutup' | 'masihAktif' | 'ditolak' | 'gagal';
   pesan: string;
+  perluAdmin?: boolean;
 }
 
 export type SumberStartup =
