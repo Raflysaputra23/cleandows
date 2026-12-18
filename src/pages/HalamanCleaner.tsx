@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertCircle,
   AlertTriangle,
@@ -217,11 +217,21 @@ export function HalamanCleaner({
   const [terbukaSet, setTerbukaSet] = useState<Set<HasilScanKategori['id']>>(new Set());
   const [modalKonfirmasiTerbuka, setModalKonfirmasiTerbuka] = useState(false);
 
+  // Ref dipakai agar listener progress global hanya merespons operasi milik Cleaner
+  const sedangScanRef = useRef(false);
+  const sedangBersihRef = useRef(false);
+
   useEffect(() => {
     const lepasScan = window.cleandowsApi.onProgressScan((progress) => {
+      if (!sedangScanRef.current) {
+        return;
+      }
       setProgressAktif(progress);
     });
     const lepasBersih = window.cleandowsApi.onProgressBersih((progress) => {
+      if (!sedangBersihRef.current) {
+        return;
+      }
       setProgressAktif(progress);
     });
 
@@ -237,6 +247,7 @@ export function HalamanCleaner({
     }
 
     setSedangScan(true);
+    sedangScanRef.current = true;
     setSedangBatal(false);
     setPesanError(null);
     setHasilBersih(null);
@@ -264,6 +275,7 @@ export function HalamanCleaner({
         err instanceof Error ? err.message : 'Gagal memindai sampah pada sistem.',
       );
     } finally {
+      sedangScanRef.current = false;
       setSedangScan(false);
       setSedangBatal(false);
       setProgressAktif(null);
@@ -344,6 +356,7 @@ export function HalamanCleaner({
     const kategoriIds = daftarTerpilih.map((item) => item.id);
     setModalKonfirmasiTerbuka(false);
     setSedangBersih(true);
+    sedangBersihRef.current = true;
     setSedangBatal(false);
     setPesanError(null);
     setProgressAktif({
@@ -355,6 +368,49 @@ export function HalamanCleaner({
     try {
       const ringkasan = await window.cleandowsApi.bersihkanSampah(kategoriIds);
       setHasilBersih(ringkasan);
+      setHasilScan((sebelumnya) => {
+        if (!sebelumnya) {
+          return sebelumnya;
+        }
+        const petaHasil = new Map(ringkasan.hasilPerKategori.map((item) => [item.id, item]));
+        const kategoriBaru = sebelumnya.kategori.map((kat) => {
+          const itemBersih = petaHasil.get(kat.id);
+          if (!itemBersih) {
+            return kat;
+          }
+          if (!itemBersih.error && itemBersih.jumlahDilewati === 0) {
+            return {
+              ...kat,
+              totalByte: 0,
+              jumlahFile: 0,
+              sampelTerbesar: [],
+              catatan: 'Sudah dibersihkan — klik Scan Sampah untuk pemindaian terbaru',
+            };
+          }
+          if (itemBersih.jumlahDihapus > 0 || itemBersih.berhasilByte > 0) {
+            return {
+              ...kat,
+              totalByte: Math.max(0, kat.totalByte - itemBersih.berhasilByte),
+              jumlahFile: Math.max(0, kat.jumlahFile - itemBersih.jumlahDihapus),
+              sampelTerbesar: [],
+              catatan: itemBersih.error
+                ? 'Sudah dibersihkan sebagian — klik Scan Sampah untuk pemindaian terbaru'
+                : 'Sudah dibersihkan — klik Scan Sampah untuk pemindaian terbaru',
+            };
+          }
+          return kat;
+        });
+
+        const totalByteSiapBersih = kategoriBaru.reduce(
+          (total, item) => (!item.terkunci && item.tercentangDefault ? total + item.totalByte : total),
+          0,
+        );
+        return {
+          ...sebelumnya,
+          kategori: kategoriBaru,
+          totalByteSiapBersih,
+        };
+      });
       setTerpilihSet(new Set());
       onSelesaiBersih();
     } catch (err) {
@@ -362,6 +418,7 @@ export function HalamanCleaner({
         err instanceof Error ? err.message : 'Terjadi kendala saat membersihkan sampah.',
       );
     } finally {
+      sedangBersihRef.current = false;
       setSedangBersih(false);
       setSedangBatal(false);
       setProgressAktif(null);

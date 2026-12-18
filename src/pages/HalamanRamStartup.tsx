@@ -56,11 +56,13 @@ export function HalamanRamStartup({
 
   const [daftarStartup, setDaftarStartup] = useState<ItemStartup[]>([]);
   const [sedangMuatStartup, setSedangMuatStartup] = useState(false);
-  const [sudahMuatStartup, setSudahMuatStartup] = useState(false);
   const [sedangUbahStartupId, setSedangUbahStartupId] = useState<string | null>(null);
   const [pesanErrorStartup, setPesanErrorStartup] = useState<string | null>(null);
 
   const sedangFetchRamRef = useRef(false);
+  // Pakai ref agar perubahan status muat tidak memicu effect fetch ulang secara ganda
+  const sudahMuatStartupRef = useRef(false);
+  const isAdminSebelumnyaRef = useRef(isAdmin);
 
   const muatSnapshotRam = useCallback(async (tampilkanSpinner = false) => {
     if (sedangFetchRamRef.current) {
@@ -144,7 +146,7 @@ export function HalamanRamStartup({
     try {
       const items = await window.cleandowsApi.daftarStartup();
       setDaftarStartup(items);
-      setSudahMuatStartup(true);
+      sudahMuatStartupRef.current = true;
     } catch (err) {
       setPesanErrorStartup(
         err instanceof Error ? err.message : 'Gagal memuat daftar aplikasi startup.',
@@ -155,10 +157,14 @@ export function HalamanRamStartup({
   }, []);
 
   useEffect(() => {
-    if (aktif && (subTab === 'startup' || !sudahMuatStartup)) {
+    if (isAdminSebelumnyaRef.current !== isAdmin) {
+      isAdminSebelumnyaRef.current = isAdmin;
+      sudahMuatStartupRef.current = false;
+    }
+    if (aktif && (subTab === 'startup' || !sudahMuatStartupRef.current)) {
       void muatDaftarStartup();
     }
-  }, [aktif, subTab, isAdmin, sudahMuatStartup, muatDaftarStartup]);
+  }, [aktif, subTab, isAdmin, muatDaftarStartup]);
 
   const tanganiToggleDetailGrup = (namaAplikasi: string) => {
     setGrupTerbuka((sebelumnya) => {

@@ -1,4 +1,5 @@
 import path from 'node:path';
+import { pathToFileURL } from 'node:url';
 import { app, BrowserWindow, ipcMain } from 'electron';
 import {
   bukaItemDiExplorer,
@@ -70,7 +71,34 @@ function buatJendelaUtama(devServerUrl: string | undefined): BrowserWindow {
     },
   });
 
+  const pathHtmlLokal = path.join(__dirname, '../../dist/index.html');
+  const urlHtmlLokalNorm = pathToFileURL(pathHtmlLokal).href.toLowerCase();
+  const originDevValid =
+    !app.isPackaged && devServerUrl ? new URL(devServerUrl).origin : undefined;
+
   jendela.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
+  // Blokir navigasi ke luar origin aplikasi atau file lokal selain bundle UI utama
+  jendela.webContents.on('will-navigate', (event, urlTujuan) => {
+    try {
+      const target = new URL(urlTujuan);
+      const cocokDev = Boolean(
+        originDevValid &&
+          target.protocol === 'http:' &&
+          target.origin === originDevValid &&
+          !target.username &&
+          !target.password,
+      );
+      const targetTanpaHashQuery = `${target.protocol}//${target.host}${target.pathname}`.toLowerCase();
+      const cocokFileLokal =
+        target.protocol === 'file:' && targetTanpaHashQuery === urlHtmlLokalNorm;
+
+      if (!cocokDev && !cocokFileLokal) {
+        event.preventDefault();
+      }
+    } catch {
+      event.preventDefault();
+    }
+  });
 
   jendela.on('closed', () => {
     if (jendelaUtama === jendela) {
@@ -81,7 +109,7 @@ function buatJendelaUtama(devServerUrl: string | undefined): BrowserWindow {
   if (!app.isPackaged && devServerUrl) {
     void jendela.loadURL(devServerUrl);
   } else {
-    void jendela.loadFile(path.join(__dirname, '../../dist/index.html'));
+    void jendela.loadFile(pathHtmlLokal);
   }
 
   return jendela;

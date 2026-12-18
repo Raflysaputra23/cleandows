@@ -200,4 +200,54 @@ describe('modeAdmin', () => {
     expect(hasil.status).toBe('gagal');
     expect(hasil.pesan).toContain('Gagal');
   });
+
+  it('mensanitasi pesan error non-1223 agar tidak membocorkan powershell.exe atau -EncodedCommand', async () => {
+    const releaseSingleInstanceLock = vi.fn();
+    const quit = vi.fn();
+    const errorDenganStderr = Object.assign(
+      new Error(
+        'Command failed: powershell.exe -NoProfile -NonInteractive -EncodedCommand SQBFAFMAUwBBAEcARQA=\nStart-Process : Access is denied',
+      ),
+      {
+        code: 1,
+        stderr: 'Start-Process : Access is denied\r\n',
+      },
+    );
+
+    const hasilStderr = await mintaModeAdmin({
+      isPackaged: true,
+      execPath: 'D:\\Cleandows\\Cleandows.exe',
+      appPath: 'D:\\Cleandows\\app.asar',
+      releaseSingleInstanceLock,
+      quit,
+      runner: vi.fn<ExecFileRunner>().mockRejectedValue(errorDenganStderr),
+    });
+
+    expect(hasilStderr.status).toBe('gagal');
+    expect(hasilStderr.pesan).toContain('Start-Process : Access is denied');
+    expect(hasilStderr.pesan).not.toContain('powershell.exe');
+    expect(hasilStderr.pesan).not.toContain('-EncodedCommand');
+    expect(hasilStderr.pesan).not.toContain('SQBFAFMAUwBBAEcARQA=');
+
+    const errorHanyaCommand = Object.assign(
+      new Error(
+        'Command failed: powershell.exe -NoProfile -NonInteractive -EncodedCommand QUJDREVGR0hJSktMTU5PUA==',
+      ),
+      { code: 1 },
+    );
+
+    const hasilTanpaStderr = await mintaModeAdmin({
+      isPackaged: true,
+      execPath: 'D:\\Cleandows\\Cleandows.exe',
+      appPath: 'D:\\Cleandows\\app.asar',
+      releaseSingleInstanceLock,
+      quit,
+      runner: vi.fn<ExecFileRunner>().mockRejectedValue(errorHanyaCommand),
+    });
+
+    expect(hasilTanpaStderr.status).toBe('gagal');
+    expect(hasilTanpaStderr.pesan).not.toContain('powershell.exe');
+    expect(hasilTanpaStderr.pesan).not.toContain('-EncodedCommand');
+    expect(hasilTanpaStderr.pesan).not.toContain('QUJDREVGR0hJSktMTU5PUA==');
+  });
 });

@@ -153,28 +153,30 @@ export async function deteksiBrowserAktif(deps?: {
   }
 }
 
-async function pindaiRecycleBin(deps?: ScannerDeps): Promise<StatistikPindai> {
+export async function bacaUkuranRecycleBin(deps?: {
+  runner?: ExecFileRunner;
+}): Promise<{ totalByte: number; jumlahFile: number } | null> {
   try {
     const raw = await jalankanPowershellJson<{ totalByte?: unknown; jumlahFile?: unknown } | null>(
       SKRIP_RECYCLE_BIN,
       { runner: deps?.runner },
     );
-    if (!raw) {
-      return {
-        totalByte: 0,
-        jumlahFile: 0,
-        sampelTerbesar: [],
-        dibatalkan: false,
-      };
+    if (!raw || typeof raw !== 'object') {
+      return { totalByte: 0, jumlahFile: 0 };
     }
 
     return {
       totalByte: normalisasiAngkaNonNegatif(raw.totalByte),
       jumlahFile: normalisasiAngkaNonNegatif(raw.jumlahFile),
-      sampelTerbesar: [],
-      dibatalkan: false,
     };
   } catch {
+    return null;
+  }
+}
+
+async function pindaiRecycleBin(deps?: ScannerDeps): Promise<StatistikPindai> {
+  const hasil = await bacaUkuranRecycleBin(deps);
+  if (!hasil) {
     return {
       totalByte: 0,
       jumlahFile: 0,
@@ -183,27 +185,36 @@ async function pindaiRecycleBin(deps?: ScannerDeps): Promise<StatistikPindai> {
       catatan: 'Ukuran Recycle Bin tidak dapat dibaca saat ini.',
     };
   }
+
+  return {
+    totalByte: hasil.totalByte,
+    jumlahFile: hasil.jumlahFile,
+    sampelTerbesar: [],
+    dibatalkan: false,
+  };
 }
 
-async function pindaiDeliveryOptimizationFallback(deps?: ScannerDeps): Promise<{
-  totalByte: number;
-  jumlahFile: number;
-}> {
+export async function bacaStatusDeliveryOptimization(deps?: {
+  runner?: ExecFileRunner;
+}): Promise<{ totalByte: number; jumlahFile: number } | null> {
   try {
     const raw = await jalankanPowershellJson<{ totalByte?: unknown; jumlahFile?: unknown } | null>(
       SKRIP_DELIVERY_OPTIMIZATION,
       { runner: deps?.runner },
     );
+    if (!raw || typeof raw !== 'object') {
+      return { totalByte: 0, jumlahFile: 0 };
+    }
     return {
-      totalByte: normalisasiAngkaNonNegatif(raw?.totalByte),
-      jumlahFile: normalisasiAngkaNonNegatif(raw?.jumlahFile),
+      totalByte: normalisasiAngkaNonNegatif(raw.totalByte),
+      jumlahFile: normalisasiAngkaNonNegatif(raw.jumlahFile),
     };
   } catch {
-    return { totalByte: 0, jumlahFile: 0 };
+    return null;
   }
 }
 
-async function pindaiDaftarPathAman(opsi: {
+export async function pindaiDaftarPathAman(opsi: {
   definisi: DefinisiTargetKategori;
   envPaths: EnvPaths;
   execPath: string;
@@ -362,7 +373,7 @@ export async function pindaiSemuaSampah(opsi: {
   }
 
   const browserAktif = await deteksiBrowserAktif({ runner: opsi.deps?.runner });
-  const katalog = await bangunKatalogSampah(envPaths);
+  const katalog = await bangunKatalogSampah(envPaths, { lstat: opsi.deps?.lstat });
   const hasilKategori: HasilScanKategori[] = [];
   let totalByteSiapBersih = 0;
   let dibatalkan = Boolean(opsi.signal?.aborted);
@@ -423,9 +434,11 @@ export async function pindaiSemuaSampah(opsi: {
         statistik.totalByte === 0 &&
         statistik.jumlahFile === 0
       ) {
-        const cadanganDo = await pindaiDeliveryOptimizationFallback(opsi.deps);
-        statistik.totalByte = cadanganDo.totalByte;
-        statistik.jumlahFile = cadanganDo.jumlahFile;
+        const cadanganDo = await bacaStatusDeliveryOptimization(opsi.deps);
+        if (cadanganDo) {
+          statistik.totalByte = cadanganDo.totalByte;
+          statistik.jumlahFile = cadanganDo.jumlahFile;
+        }
       }
     }
 

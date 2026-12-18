@@ -94,38 +94,43 @@ export interface IpcServices {
   }) => Promise<{ berhasil: boolean; alasan?: string }>;
 }
 
-const DAFTAR_KATEGORI_VALID = new Set<string>([
-  'user-temp',
-  'recycle-bin',
-  'thumbnail-cache',
-  'directx-shader',
-  'user-wer-dumps',
-  'browser-cache',
-  'win-temp',
-  'windows-update',
-  'delivery-optimization',
-  'system-logs-dumps',
-  'dev-npm',
-  'dev-pip',
-  'dev-yarn',
-  'dev-pnpm',
-  'dev-composer',
-  'dev-gradle',
-  'dev-nuget',
-  'dev-vscode',
-]);
+const MAP_KATEGORI_VALID: Record<KategoriSampahId, true> = {
+  'user-temp': true,
+  'recycle-bin': true,
+  'thumbnail-cache': true,
+  'directx-shader': true,
+  'user-wer-dumps': true,
+  'browser-cache': true,
+  'win-temp': true,
+  'windows-update': true,
+  'delivery-optimization': true,
+  'system-logs-dumps': true,
+  'dev-npm': true,
+  'dev-pip': true,
+  'dev-yarn': true,
+  'dev-pnpm': true,
+  'dev-composer': true,
+  'dev-gradle': true,
+  'dev-nuget': true,
+  'dev-vscode': true,
+};
 
-const DAFTAR_SUMBER_STARTUP_VALID = new Set<string>([
-  'hkcu-run',
-  'hkcu-folder',
-  'hklm-run',
-  'hklm-run32',
-  'hklm-folder',
-]);
+const DAFTAR_KATEGORI_VALID = new Set<string>(Object.keys(MAP_KATEGORI_VALID));
+
+const MAP_SUMBER_STARTUP_VALID: Record<SumberStartup, true> = {
+  'hkcu-run': true,
+  'hkcu-folder': true,
+  'hklm-run': true,
+  'hklm-run32': true,
+  'hklm-folder': true,
+};
+
+const DAFTAR_SUMBER_STARTUP_VALID = new Set<string>(Object.keys(MAP_SUMBER_STARTUP_VALID));
 
 const POLA_DRIVE_ROOT_LOKAL = /^[a-zA-Z]:[\\/]?$/;
 const POLA_PATH_ABSOLUT_WINDOWS = /^[a-zA-Z]:[\\/]/;
 const POLA_SEGMEN_TRAVERSAL = /(?:^|[\\/])\.\.(?:[\\/]|$)/;
+const POLA_KARAKTER_KONTROL = /[\u0000-\u001f]/;
 
 function kirimProgress(event: IpcEventLike | undefined, channel: string, payload: ProgressScan): void {
   if (!event?.sender || event.sender.isDestroyed?.()) {
@@ -165,7 +170,7 @@ function validasiDriveRoot(raw: unknown): string {
 }
 
 function validasiPathAbsolutLokal(raw: unknown): string {
-  if (typeof raw !== 'string' || raw.includes('\0')) {
+  if (typeof raw !== 'string' || POLA_KARAKTER_KONTROL.test(raw)) {
     throw new Error('Path target tidak valid.');
   }
   const bersih = raw.trim();
@@ -173,7 +178,8 @@ function validasiPathAbsolutLokal(raw: unknown): string {
     !bersih ||
     bersih.replace(/\//g, '\\').startsWith('\\\\') ||
     !POLA_PATH_ABSOLUT_WINDOWS.test(bersih) ||
-    POLA_SEGMEN_TRAVERSAL.test(bersih)
+    POLA_SEGMEN_TRAVERSAL.test(bersih) ||
+    bersih.indexOf(':', 2) !== -1
   ) {
     throw new Error('Path target harus berupa path absolut Windows lokal tanpa traversal.');
   }
@@ -220,13 +226,19 @@ function validasiPayloadStartup(raw: unknown): {
   if (typeof data.sumber !== 'string' || !DAFTAR_SUMBER_STARTUP_VALID.has(data.sumber)) {
     throw new Error('Sumber startup tidak valid.');
   }
-  if (typeof data.namaNilai !== 'string' || data.namaNilai.trim().length === 0) {
+  if (typeof data.namaNilai !== 'string' || POLA_KARAKTER_KONTROL.test(data.namaNilai)) {
+    throw new Error('Nama entri startup tidak valid.');
+  }
+  if (data.namaNilai.trim().length === 0) {
     throw new Error('Nama entri startup tidak boleh kosong.');
   }
   if (typeof data.aktif !== 'boolean') {
     throw new Error('Status aktif startup harus berupa boolean.');
   }
-  if (data.id !== undefined && typeof data.id !== 'string') {
+  if (
+    data.id !== undefined &&
+    (typeof data.id !== 'string' || POLA_KARAKTER_KONTROL.test(data.id))
+  ) {
     throw new Error('ID entri startup tidak valid.');
   }
 
@@ -295,15 +307,22 @@ export function daftarHandlerIpc(ipcMain: IpcMainLike, deps: IpcServices): void 
     return { modeAdmin, driveC };
   });
 
+  const ambilUlangLock = () => {
+    const berhasil = deps.reacquireSingleInstanceLock?.();
+    if (berhasil === false) {
+      console.warn('Gagal mengambil ulang single-instance lock setelah batal Mode Admin.');
+    }
+  };
+
   ipcMain.handle(CHANNEL_IPC.mintaModeAdmin, async (): Promise<HasilRelaunchAdmin> => {
     try {
       const hasil = await deps.mintaModeAdmin();
       if (hasil.status !== 'diluncurkan') {
-        deps.reacquireSingleInstanceLock?.();
+        ambilUlangLock();
       }
       return hasil;
     } catch (err) {
-      deps.reacquireSingleInstanceLock?.();
+      ambilUlangLock();
       throw err;
     }
   });

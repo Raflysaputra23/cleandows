@@ -9,6 +9,11 @@ import type {
 import { jalankanPowershellTeks, type ExecFileRunner } from './jembatanWindows';
 import { bangunKatalogSampah, type DefinisiTargetKategori } from './katalogSampah';
 import {
+  bacaStatusDeliveryOptimization,
+  bacaUkuranRecycleBin,
+  pindaiDaftarPathAman,
+} from './scannerSampah';
+import {
   ambilEnvPathsWindows,
   apakahDiDalamDirektoriAplikasi,
   apakahPathTerlarang,
@@ -366,17 +371,11 @@ async function prosesSatuKategori(opsi: {
   const { definisi } = opsi;
 
   if (definisi.jenis === 'recycle-bin') {
+    const sebelum = await bacaUkuranRecycleBin({ runner: opsi.deps?.runner });
     try {
       await jalankanPowershellTeks(SKRIP_RECYCLE_BIN, {
         runner: opsi.deps?.runner,
       });
-      return {
-        id: definisi.id,
-        nama: definisi.nama,
-        berhasilByte: 0,
-        jumlahDihapus: 0,
-        jumlahDilewati: 0,
-      };
     } catch (err) {
       return {
         id: definisi.id,
@@ -387,6 +386,20 @@ async function prosesSatuKategori(opsi: {
         error: formatPesanError(err),
       };
     }
+
+    const sesudah = await bacaUkuranRecycleBin({ runner: opsi.deps?.runner });
+    const berhasilByte =
+      sebelum && sesudah ? Math.max(0, sebelum.totalByte - sesudah.totalByte) : 0;
+    const jumlahDihapus =
+      sebelum && sesudah ? Math.max(0, sebelum.jumlahFile - sesudah.jumlahFile) : 0;
+
+    return {
+      id: definisi.id,
+      nama: definisi.nama,
+      berhasilByte,
+      jumlahDihapus,
+      jumlahDilewati: 0,
+    };
   }
 
   if (definisi.id === 'windows-update') {
@@ -394,6 +407,17 @@ async function prosesSatuKategori(opsi: {
   }
 
   if (definisi.jenis === 'delivery-optimization') {
+    const [doSebelum, folderSebelum] = await Promise.all([
+      bacaStatusDeliveryOptimization({ runner: opsi.deps?.runner }),
+      pindaiDaftarPathAman({
+        definisi,
+        envPaths: opsi.envPaths,
+        execPath: opsi.execPath,
+        signal: opsi.signal,
+        deps: opsi.deps,
+      }),
+    ]);
+
     let pesanErrorPs: string | undefined;
     try {
       await jalankanPowershellTeks(SKRIP_DELIVERY_OPTIMIZATION, {
@@ -404,14 +428,38 @@ async function prosesSatuKategori(opsi: {
     }
 
     const statistik = await bersihkanDaftarPathAman(opsi);
+    const [doSesudah, folderSesudah] = await Promise.all([
+      bacaStatusDeliveryOptimization({ runner: opsi.deps?.runner }),
+      pindaiDaftarPathAman({
+        definisi,
+        envPaths: opsi.envPaths,
+        execPath: opsi.execPath,
+        signal: opsi.signal,
+        deps: opsi.deps,
+      }),
+    ]);
+
+    const selisihDoByte =
+      doSebelum && doSesudah ? Math.max(0, doSebelum.totalByte - doSesudah.totalByte) : 0;
+    const selisihDoFile =
+      doSebelum && doSesudah ? Math.max(0, doSebelum.jumlahFile - doSesudah.jumlahFile) : 0;
+    const selisihFolderByte =
+      !folderSebelum.dibatalkan && !folderSesudah.dibatalkan
+        ? Math.max(0, folderSebelum.totalByte - folderSesudah.totalByte)
+        : 0;
+    const selisihFolderFile =
+      !folderSebelum.dibatalkan && !folderSesudah.dibatalkan
+        ? Math.max(0, folderSebelum.jumlahFile - folderSesudah.jumlahFile)
+        : 0;
+
     const pesanError = statistik.error
       ? gabungPesanError(pesanErrorPs, statistik.error)
       : pesanErrorPs;
     return {
       id: definisi.id,
       nama: definisi.nama,
-      berhasilByte: statistik.berhasilByte,
-      jumlahDihapus: statistik.jumlahDihapus,
+      berhasilByte: Math.max(statistik.berhasilByte, selisihFolderByte) + selisihDoByte,
+      jumlahDihapus: Math.max(statistik.jumlahDihapus, selisihFolderFile) + selisihDoFile,
       jumlahDilewati: statistik.jumlahDilewati,
       ...(pesanError ? { error: pesanError } : {}),
     };
@@ -456,7 +504,7 @@ export async function bersihkanKategoriTerpilih(opsi: {
     };
   }
 
-  const katalog = await bangunKatalogSampah(envPaths);
+  const katalog = await bangunKatalogSampah(envPaths, { lstat: opsi.deps?.lstat });
   const petaKatalog = new Map<string, DefinisiTargetKategori>(
     katalog.map((item) => [item.id, item]),
   );

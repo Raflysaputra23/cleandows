@@ -68,16 +68,22 @@ function deduplikasiPath(daftar: string[]): string[] {
 async function resolusiSubfolderAman(
   basisDir: string,
   segmen: readonly string[],
+  opsi?: { lstat?: typeof fs.promises.lstat },
 ): Promise<string | null> {
+  if (!basisDir || basisDir.trim() === '') {
+    return null;
+  }
+
   let saatIni = basisDir;
+  const lstatFn = opsi?.lstat ?? fs.promises.lstat;
 
   for (const bagian of segmen) {
     saatIni = path.win32.join(saatIni, bagian);
     try {
-      if (await apakahTautanAtauReparse(saatIni)) {
+      if (await apakahTautanAtauReparse(saatIni, opsi)) {
         return null;
       }
-      const stats = await fs.promises.lstat(saatIni);
+      const stats = await lstatFn(saatIni);
       if (!stats.isDirectory()) {
         return null;
       }
@@ -89,26 +95,49 @@ async function resolusiSubfolderAman(
   return saatIni;
 }
 
-async function kumpulkanCacheProfilChromium(profilDir: string, hasil: string[]): Promise<void> {
+async function resolusiDaftarSubfolderAman(
+  daftarTarget: ReadonlyArray<{ basisDir: string; segmen: readonly string[] }>,
+  opsi?: { lstat?: typeof fs.promises.lstat },
+): Promise<string[]> {
+  const hasil: string[] = [];
+
+  for (const target of daftarTarget) {
+    const pathAman = await resolusiSubfolderAman(target.basisDir, target.segmen, opsi);
+    if (pathAman) {
+      hasil.push(pathAman);
+    }
+  }
+
+  return deduplikasiPath(hasil);
+}
+
+async function kumpulkanCacheProfilChromium(
+  profilDir: string,
+  hasil: string[],
+  opsi?: { lstat?: typeof fs.promises.lstat },
+): Promise<void> {
   for (const segmenCache of SUBFOLDER_CACHE_CHROMIUM) {
-    const pathCache = await resolusiSubfolderAman(profilDir, segmenCache);
+    const pathCache = await resolusiSubfolderAman(profilDir, segmenCache, opsi);
     if (pathCache) {
       hasil.push(pathCache);
     }
   }
 }
 
-async function temukanPathCacheBrowser(envPaths: EnvPaths): Promise<string[]> {
+async function temukanPathCacheBrowser(
+  envPaths: EnvPaths,
+  opsi?: { lstat?: typeof fs.promises.lstat },
+): Promise<string[]> {
   const hasil: string[] = [];
 
   for (const sumber of SUMBER_CHROMIUM) {
-    const rootBrowser = await resolusiSubfolderAman(envPaths.localAppData, sumber.segmen);
+    const rootBrowser = await resolusiSubfolderAman(envPaths.localAppData, sumber.segmen, opsi);
     if (!rootBrowser) {
       continue;
     }
 
     if (sumber.tunggalDiRoot) {
-      await kumpulkanCacheProfilChromium(rootBrowser, hasil);
+      await kumpulkanCacheProfilChromium(rootBrowser, hasil, opsi);
     }
 
     let daftarEntri: fs.Dirent[];
@@ -122,19 +151,19 @@ async function temukanPathCacheBrowser(envPaths: EnvPaths): Promise<string[]> {
       if (!entri.isDirectory() || entri.isSymbolicLink() || !POLA_PROFIL_CHROMIUM.test(entri.name)) {
         continue;
       }
-      const profilDir = await resolusiSubfolderAman(rootBrowser, [entri.name]);
+      const profilDir = await resolusiSubfolderAman(rootBrowser, [entri.name], opsi);
       if (profilDir) {
-        await kumpulkanCacheProfilChromium(profilDir, hasil);
+        await kumpulkanCacheProfilChromium(profilDir, hasil, opsi);
       }
     }
   }
 
   // Firefox hanya dibaca dari LocalAppData agar profil Roaming (cookies, riwayat, bookmark) tidak tersentuh
-  const firefoxProfiles = await resolusiSubfolderAman(envPaths.localAppData, [
-    'Mozilla',
-    'Firefox',
-    'Profiles',
-  ]);
+  const firefoxProfiles = await resolusiSubfolderAman(
+    envPaths.localAppData,
+    ['Mozilla', 'Firefox', 'Profiles'],
+    opsi,
+  );
   if (firefoxProfiles) {
     try {
       const daftarProfil = await fs.promises.readdir(firefoxProfiles, { withFileTypes: true });
@@ -142,11 +171,11 @@ async function temukanPathCacheBrowser(envPaths: EnvPaths): Promise<string[]> {
         if (!entri.isDirectory() || entri.isSymbolicLink()) {
           continue;
         }
-        const entriesCache = await resolusiSubfolderAman(firefoxProfiles, [
-          entri.name,
-          'cache2',
-          'entries',
-        ]);
+        const entriesCache = await resolusiSubfolderAman(
+          firefoxProfiles,
+          [entri.name, 'cache2', 'entries'],
+          opsi,
+        );
         if (entriesCache) {
           hasil.push(entriesCache);
         }
@@ -161,9 +190,96 @@ async function temukanPathCacheBrowser(envPaths: EnvPaths): Promise<string[]> {
 
 export async function bangunKatalogSampah(
   envPaths: EnvPaths,
+  opsi?: { lstat?: typeof fs.promises.lstat },
 ): Promise<DefinisiTargetKategori[]> {
-  const pathBrowserCache = await temukanPathCacheBrowser(envPaths);
-  const codeDir = path.win32.join(envPaths.appData, 'Code');
+  const [
+    pathBrowserCache,
+    pathThumbnail,
+    pathUserWer,
+    pathWindowsUpdate,
+    pathDeliveryOpt,
+    pathSystemLogs,
+    pathPip,
+    pathYarn,
+    pathComposer,
+    pathGradle,
+    pathNuget,
+    pathVscode,
+  ] = await Promise.all([
+    temukanPathCacheBrowser(envPaths, opsi),
+    resolusiDaftarSubfolderAman(
+      [{ basisDir: envPaths.localAppData, segmen: ['Microsoft', 'Windows', 'Explorer'] }],
+      opsi,
+    ),
+    resolusiDaftarSubfolderAman(
+      [
+        { basisDir: envPaths.localAppData, segmen: ['CrashDumps'] },
+        {
+          basisDir: envPaths.localAppData,
+          segmen: ['Microsoft', 'Windows', 'WER', 'ReportArchive'],
+        },
+        {
+          basisDir: envPaths.localAppData,
+          segmen: ['Microsoft', 'Windows', 'WER', 'ReportQueue'],
+        },
+      ],
+      opsi,
+    ),
+    resolusiDaftarSubfolderAman(
+      [{ basisDir: envPaths.windowsDir, segmen: ['SoftwareDistribution', 'Download'] }],
+      opsi,
+    ),
+    resolusiDaftarSubfolderAman(
+      [
+        {
+          basisDir: envPaths.windowsDir,
+          segmen: ['SoftwareDistribution', 'DeliveryOptimization', 'Cache'],
+        },
+        {
+          basisDir: envPaths.localAppData,
+          segmen: ['Microsoft', 'Windows', 'DeliveryOptimization', 'Cache'],
+        },
+      ],
+      opsi,
+    ),
+    resolusiDaftarSubfolderAman(
+      [
+        {
+          basisDir: envPaths.programData,
+          segmen: ['Microsoft', 'Windows', 'WER', 'ReportArchive'],
+        },
+        {
+          basisDir: envPaths.programData,
+          segmen: ['Microsoft', 'Windows', 'WER', 'ReportQueue'],
+        },
+        { basisDir: envPaths.windowsDir, segmen: ['Minidump'] },
+      ],
+      opsi,
+    ),
+    resolusiDaftarSubfolderAman([{ basisDir: envPaths.localAppData, segmen: ['pip', 'cache'] }], opsi),
+    resolusiDaftarSubfolderAman([{ basisDir: envPaths.localAppData, segmen: ['Yarn', 'Cache'] }], opsi),
+    resolusiDaftarSubfolderAman(
+      [{ basisDir: envPaths.localAppData, segmen: ['Composer', 'cache'] }],
+      opsi,
+    ),
+    resolusiDaftarSubfolderAman(
+      [{ basisDir: envPaths.userProfile, segmen: ['.gradle', 'caches'] }],
+      opsi,
+    ),
+    resolusiDaftarSubfolderAman(
+      [{ basisDir: envPaths.localAppData, segmen: ['NuGet', 'v3-cache'] }],
+      opsi,
+    ),
+    resolusiDaftarSubfolderAman(
+      [
+        { basisDir: envPaths.appData, segmen: ['Code', 'Cache'] },
+        { basisDir: envPaths.appData, segmen: ['Code', 'CachedData'] },
+        { basisDir: envPaths.appData, segmen: ['Code', 'CachedExtensionVSIXs'] },
+        { basisDir: envPaths.appData, segmen: ['Code', 'GPUCache'] },
+      ],
+      opsi,
+    ),
+  ]);
 
   return [
     {
@@ -197,9 +313,7 @@ export async function bangunKatalogSampah(
       perluAdmin: false,
       tercentangDefault: true,
       jenis: 'pola-file',
-      daftarPath: deduplikasiPath([
-        path.win32.join(envPaths.localAppData, 'Microsoft', 'Windows', 'Explorer'),
-      ]),
+      daftarPath: pathThumbnail,
       polaNamaFile: POLA_THUMBNAIL_ICON,
     },
     {
@@ -220,11 +334,7 @@ export async function bangunKatalogSampah(
       perluAdmin: false,
       tercentangDefault: true,
       jenis: 'folder',
-      daftarPath: deduplikasiPath([
-        path.win32.join(envPaths.localAppData, 'CrashDumps'),
-        path.win32.join(envPaths.localAppData, 'Microsoft', 'Windows', 'WER', 'ReportArchive'),
-        path.win32.join(envPaths.localAppData, 'Microsoft', 'Windows', 'WER', 'ReportQueue'),
-      ]),
+      daftarPath: pathUserWer,
     },
     {
       id: 'browser-cache',
@@ -254,9 +364,7 @@ export async function bangunKatalogSampah(
       perluAdmin: true,
       tercentangDefault: true,
       jenis: 'folder',
-      daftarPath: deduplikasiPath([
-        path.win32.join(envPaths.windowsDir, 'SoftwareDistribution', 'Download'),
-      ]),
+      daftarPath: pathWindowsUpdate,
     },
     {
       id: 'delivery-optimization',
@@ -266,16 +374,7 @@ export async function bangunKatalogSampah(
       perluAdmin: true,
       tercentangDefault: true,
       jenis: 'delivery-optimization',
-      daftarPath: deduplikasiPath([
-        path.win32.join(envPaths.windowsDir, 'SoftwareDistribution', 'DeliveryOptimization', 'Cache'),
-        path.win32.join(
-          envPaths.localAppData,
-          'Microsoft',
-          'Windows',
-          'DeliveryOptimization',
-          'Cache',
-        ),
-      ]),
+      daftarPath: pathDeliveryOpt,
     },
     {
       id: 'system-logs-dumps',
@@ -285,11 +384,7 @@ export async function bangunKatalogSampah(
       perluAdmin: true,
       tercentangDefault: true,
       jenis: 'folder',
-      daftarPath: deduplikasiPath([
-        path.win32.join(envPaths.programData, 'Microsoft', 'Windows', 'WER', 'ReportArchive'),
-        path.win32.join(envPaths.programData, 'Microsoft', 'Windows', 'WER', 'ReportQueue'),
-        path.win32.join(envPaths.windowsDir, 'Minidump'),
-      ]),
+      daftarPath: pathSystemLogs,
     },
     {
       id: 'dev-npm',
@@ -314,7 +409,7 @@ export async function bangunKatalogSampah(
       perluAdmin: false,
       tercentangDefault: false,
       jenis: 'folder',
-      daftarPath: deduplikasiPath([path.win32.join(envPaths.localAppData, 'pip', 'cache')]),
+      daftarPath: pathPip,
     },
     {
       id: 'dev-yarn',
@@ -325,7 +420,7 @@ export async function bangunKatalogSampah(
       perluAdmin: false,
       tercentangDefault: false,
       jenis: 'folder',
-      daftarPath: deduplikasiPath([path.win32.join(envPaths.localAppData, 'Yarn', 'Cache')]),
+      daftarPath: pathYarn,
     },
     {
       id: 'dev-pnpm',
@@ -347,7 +442,7 @@ export async function bangunKatalogSampah(
       perluAdmin: false,
       tercentangDefault: false,
       jenis: 'folder',
-      daftarPath: deduplikasiPath([path.win32.join(envPaths.localAppData, 'Composer', 'cache')]),
+      daftarPath: pathComposer,
     },
     {
       id: 'dev-gradle',
@@ -358,7 +453,7 @@ export async function bangunKatalogSampah(
       perluAdmin: false,
       tercentangDefault: false,
       jenis: 'folder',
-      daftarPath: deduplikasiPath([path.win32.join(envPaths.userProfile, '.gradle', 'caches')]),
+      daftarPath: pathGradle,
     },
     {
       id: 'dev-nuget',
@@ -369,7 +464,7 @@ export async function bangunKatalogSampah(
       perluAdmin: false,
       tercentangDefault: false,
       jenis: 'folder',
-      daftarPath: deduplikasiPath([path.win32.join(envPaths.localAppData, 'NuGet', 'v3-cache')]),
+      daftarPath: pathNuget,
     },
     {
       id: 'dev-vscode',
@@ -380,12 +475,7 @@ export async function bangunKatalogSampah(
       perluAdmin: false,
       tercentangDefault: false,
       jenis: 'folder',
-      daftarPath: deduplikasiPath([
-        path.win32.join(codeDir, 'Cache'),
-        path.win32.join(codeDir, 'CachedData'),
-        path.win32.join(codeDir, 'CachedExtensionVSIXs'),
-        path.win32.join(codeDir, 'GPUCache'),
-      ]),
+      daftarPath: pathVscode,
     },
   ];
 }

@@ -565,4 +565,35 @@ describe('katalogSampah dan scannerSampah', () => {
     expect(hasilTemp?.jumlahFile).toBe(1);
     expect(hitunganLstatTarget).toBe(2);
   });
+
+  it('menolak NTFS junction perantara pada 11 kategori non-browser agar tidak masuk katalog maupun hasil scan', async () => {
+    const rootDir = buatTempDirUji('cleandows-junction-perantara-');
+    const envPaths = buatEnvFixture(rootDir);
+
+    const proyekLuar = path.join(rootDir, 'proyek-penting-gradle');
+    tulisFileUkuran(path.join(proyekLuar, 'caches', 'build.bin'), 4096);
+
+    const kodeLuar = path.join(rootDir, 'kode-luar-vscode');
+    tulisFileUkuran(path.join(kodeLuar, 'Cache', 'rahasia.bin'), 2048);
+
+    fs.mkdirSync(envPaths.userProfile, { recursive: true });
+    fs.symlinkSync(proyekLuar, path.join(envPaths.userProfile, '.gradle'), 'junction');
+
+    fs.mkdirSync(envPaths.appData, { recursive: true });
+    fs.symlinkSync(kodeLuar, path.join(envPaths.appData, 'Code'), 'junction');
+
+    const katalog = await bangunKatalogSampah(envPaths);
+    expect(katalog.find((item) => item.id === 'dev-gradle')?.daftarPath).toEqual([]);
+    expect(katalog.find((item) => item.id === 'dev-vscode')?.daftarPath).toEqual([]);
+
+    const hasilScan = await pindaiSemuaSampah({
+      isAdmin: false,
+      envPaths,
+      deps: { runner: buatRunnerKosong() },
+    });
+    expect(hasilScan.kategori.find((item) => item.id === 'dev-gradle')).toBeUndefined();
+    expect(hasilScan.kategori.find((item) => item.id === 'dev-vscode')).toBeUndefined();
+    expect(fs.existsSync(path.join(proyekLuar, 'caches', 'build.bin'))).toBe(true);
+    expect(fs.existsSync(path.join(kodeLuar, 'Cache', 'rahasia.bin'))).toBe(true);
+  });
 });

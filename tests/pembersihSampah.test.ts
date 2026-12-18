@@ -447,8 +447,33 @@ describe('pembersihSampah', () => {
     tulisFile(pnpmStoreFile, 'store-penting');
 
     const daftarSkrip: string[] = [];
+    let panggilanRb = 0;
+    let panggilanDoStatus = 0;
     const mockRunner = vi.fn<ExecFileRunner>().mockImplementation(async (_file, args) => {
-      daftarSkrip.push(dekodeSkrip(args));
+      const skrip = dekodeSkrip(args);
+      daftarSkrip.push(skrip);
+      if (skrip.includes('SHQueryRecycleBinW')) {
+        panggilanRb += 1;
+        return {
+          stdout: JSON.stringify(
+            panggilanRb === 1
+              ? { totalByte: 1500, jumlahFile: 3 }
+              : { totalByte: 300, jumlahFile: 1 },
+          ),
+          stderr: '',
+        };
+      }
+      if (skrip.includes('Get-DeliveryOptimizationStatus')) {
+        panggilanDoStatus += 1;
+        return {
+          stdout: JSON.stringify(
+            panggilanDoStatus === 1
+              ? { totalByte: 2048, jumlahFile: 4 }
+              : { totalByte: 512, jumlahFile: 1 },
+          ),
+          stderr: '',
+        };
+      }
       return { stdout: '', stderr: '' };
     });
 
@@ -469,6 +494,14 @@ describe('pembersihSampah', () => {
       ),
     ).toBe(true);
 
+    const hasilRb = hasil.hasilPerKategori.find((item) => item.id === 'recycle-bin');
+    expect(hasilRb?.berhasilByte).toBe(1200);
+    expect(hasilRb?.jumlahDihapus).toBe(2);
+
+    const hasilDo = hasil.hasilPerKategori.find((item) => item.id === 'delivery-optimization');
+    expect(hasilDo?.berhasilByte).toBe(byteDo + 1536);
+    expect(hasilDo?.jumlahDihapus).toBe(1 + 3);
+
     expect(fs.existsSync(doFile)).toBe(false);
     expect(fs.existsSync(doDir)).toBe(true);
     expect(fs.existsSync(pnpmCacheFile)).toBe(false);
@@ -476,8 +509,62 @@ describe('pembersihSampah', () => {
     expect(fs.existsSync(pnpmStoreFile)).toBe(true);
     expect(fs.readFileSync(pnpmStoreFile, 'utf8')).toBe('store-penting');
 
-    expect(hasil.totalDibebaskanByte).toBe(byteDo + bytePnpm);
-    expect(hasil.totalFileDihapus).toBe(2);
+    expect(hasil.totalDibebaskanByte).toBe(1200 + byteDo + 1536 + bytePnpm);
+    expect(hasil.totalFileDihapus).toBe(2 + 1 + 3 + 1);
+  });
+
+  it('tetap aman saat query ukuran recycle-bin sebelum atau sesudah gagal', async () => {
+    const rootDir = buatTempDirUji('cleandows-bersih-rb-fallback-');
+    const envPaths = buatEnvFixture(rootDir);
+
+    let panggilanRb = 0;
+    const mockRunnerGagalSesudah = vi.fn<ExecFileRunner>().mockImplementation(async (_file, args) => {
+      const skrip = dekodeSkrip(args);
+      if (skrip.includes('SHQueryRecycleBinW')) {
+        panggilanRb += 1;
+        if (panggilanRb === 2) {
+          throw new Error('query sesudah gagal');
+        }
+        return { stdout: JSON.stringify({ totalByte: 1000, jumlahFile: 2 }), stderr: '' };
+      }
+      return { stdout: '', stderr: '' };
+    });
+
+    const hasil = await bersihkanKategoriTerpilih({
+      kategoriIds: ['recycle-bin'],
+      isAdmin: false,
+      envPaths,
+      deps: { runner: mockRunnerGagalSesudah },
+    });
+
+    const itemRb = hasil.hasilPerKategori[0];
+    expect(itemRb.error).toBeUndefined();
+    expect(itemRb.berhasilByte).toBe(0);
+    expect(itemRb.jumlahDihapus).toBe(0);
+  });
+
+  it('tidak menyentuh proyek luar saat folder perantara .gradle adalah NTFS junction', async () => {
+    const rootDir = buatTempDirUji('cleandows-bersih-junction-gradle-');
+    const envPaths = buatEnvFixture(rootDir);
+
+    const proyekLuar = path.join(rootDir, 'proyek-penting');
+    const fileProyek = path.join(proyekLuar, 'caches', 'penting.jar');
+    tulisFile(fileProyek, 'konten-proyek-asli');
+
+    fs.mkdirSync(envPaths.userProfile, { recursive: true });
+    fs.symlinkSync(proyekLuar, path.join(envPaths.userProfile, '.gradle'), 'junction');
+
+    const hasil = await bersihkanKategoriTerpilih({
+      kategoriIds: ['dev-gradle'],
+      isAdmin: false,
+      envPaths,
+      deps: { runner: buatRunnerKosong() },
+    });
+
+    expect(hasil.hasilPerKategori[0].berhasilByte).toBe(0);
+    expect(hasil.hasilPerKategori[0].jumlahDihapus).toBe(0);
+    expect(fs.existsSync(fileProyek)).toBe(true);
+    expect(fs.readFileSync(fileProyek, 'utf8')).toBe('konten-proyek-asli');
   });
 
   it('berhenti rapi saat signal di-abort dan memanggil onProgress', async () => {
