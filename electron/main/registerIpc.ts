@@ -184,12 +184,16 @@ function validasiArgumenTutupAplikasi(
   rawPids: unknown,
   rawMode: unknown,
 ): { pids: number[]; mode: 'halus' | 'paksa' } {
-  if (
-    !Array.isArray(rawPids) ||
-    rawPids.length === 0 ||
-    rawPids.some((pid) => typeof pid !== 'number' || !Number.isInteger(pid) || pid <= 0)
-  ) {
+  if (!Array.isArray(rawPids) || rawPids.length === 0) {
     throw new Error('Daftar PID aplikasi harus berupa array integer positif yang tidak kosong.');
+  }
+
+  const pids: number[] = [];
+  for (const pid of rawPids) {
+    if (typeof pid !== 'number' || !Number.isSafeInteger(pid) || pid <= 0) {
+      throw new Error('Daftar PID aplikasi harus berupa array integer positif yang tidak kosong.');
+    }
+    pids.push(pid);
   }
 
   if (rawMode !== 'halus' && rawMode !== 'paksa') {
@@ -197,7 +201,7 @@ function validasiArgumenTutupAplikasi(
   }
 
   return {
-    pids: [...(rawPids as number[])],
+    pids,
     mode: rawMode,
   };
 }

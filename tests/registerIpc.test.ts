@@ -313,14 +313,20 @@ describe('registerIpc', () => {
     expect(send).toHaveBeenCalledWith(CHANNEL_IPC.progressScan, progressContoh);
   });
 
-  it('ram:tutupAplikasi menolak pids kosong/negatif/desimal/non-array atau mode tidak valid', async () => {
+  it('ram:tutupAplikasi menolak pids kosong/negatif/desimal/sparse/tak aman/non-array atau mode tidak valid', async () => {
     const { deps, invoke } = buatHarnessIpc();
+
+    const pidsSparse: unknown[] = [];
+    pidsSparse[1] = 1234;
 
     const kasusIlegal: Array<[unknown, unknown]> = [
       [[], 'halus'],
       [[-1], 'halus'],
       [[0], 'halus'],
       [[12.5], 'halus'],
+      [[1e20], 'halus'],
+      [pidsSparse, 'halus'],
+      [new Array(2), 'halus'],
       [['123'], 'halus'],
       [null, 'halus'],
       [123, 'halus'],
