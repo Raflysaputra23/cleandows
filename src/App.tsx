@@ -14,6 +14,8 @@ import {
 import { formatByte, hitungPersentase } from '@shared/formatUkuran';
 import type { StatusAwalAplikasi } from '@shared/types';
 import { HalamanCleaner } from '@/pages/HalamanCleaner';
+import { HalamanDetektifStorage } from '@/pages/HalamanDetektifStorage';
+import { HalamanRamStartup } from '@/pages/HalamanRamStartup';
 
 type TabAplikasi = 'cleaner' | 'detektif' | 'ram-startup';
 type TemaAplikasi = 'gelap' | 'terang';
@@ -262,33 +264,21 @@ export default function App() {
             />
           </div>
 
-          {tabAktif === 'detektif' && (
-            <div className="flex h-full items-center justify-center p-6">
-              <div className="max-w-md rounded-2xl border border-dashed border-garis bg-permukaan p-8 text-center">
-                <FolderSearch className="mx-auto h-10 w-10 text-aksen-biru" />
-                <h2 className="mt-4 text-base font-bold text-utama">
-                  Detektif Storage
-                </h2>
-                <p className="mt-2 text-xs leading-relaxed text-sekunder">
-                  Halaman analisis penggunaan penyimpanan dan deteksi folder besar akan tersedia pada pembaruan berikutnya.
-                </p>
-              </div>
-            </div>
-          )}
+          <div className={tabAktif === 'detektif' ? 'h-full' : 'hidden'}>
+            <HalamanDetektifStorage
+              isAdmin={isAdmin}
+              aktif={tabAktif === 'detektif'}
+              onSelesaiAksi={() => void muatStatusAwal()}
+            />
+          </div>
 
-          {tabAktif === 'ram-startup' && (
-            <div className="flex h-full items-center justify-center p-6">
-              <div className="max-w-md rounded-2xl border border-dashed border-garis bg-permukaan p-8 text-center">
-                <Activity className="mx-auto h-10 w-10 text-aksen-emerald" />
-                <h2 className="mt-4 text-base font-bold text-utama">
-                  RAM & Startup
-                </h2>
-                <p className="mt-2 text-xs leading-relaxed text-sekunder">
-                  Halaman pemantau penggunaan RAM dan pengelola program startup Windows akan tersedia pada pembaruan berikutnya.
-                </p>
-              </div>
-            </div>
-          )}
+          <div className={tabAktif === 'ram-startup' ? 'h-full' : 'hidden'}>
+            <HalamanRamStartup
+              isAdmin={isAdmin}
+              aktif={tabAktif === 'ram-startup'}
+              onMintaModeAdmin={() => void tanganiMintaModeAdmin()}
+            />
+          </div>
         </main>
       </div>
     </div>

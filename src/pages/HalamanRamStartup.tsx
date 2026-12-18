@@ -1,0 +1,685 @@
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  Activity,
+  AlertCircle,
+  CheckCircle2,
+  ChevronDown,
+  ChevronRight,
+  Cpu,
+  Lock,
+  MemoryStick,
+  Power,
+  RefreshCw,
+  Shield,
+  XCircle,
+} from 'lucide-react';
+import { formatByte } from '@shared/formatUkuran';
+import type {
+  GrupProsesRam,
+  InfoRam,
+  ItemStartup,
+} from '@shared/types';
+import { KartuRingkasanMetrik } from '@/components/KartuRingkasanMetrik';
+import { ModalKonfirmasi } from '@/components/ModalKonfirmasi';
+
+export interface HalamanRamStartupProps {
+  isAdmin: boolean;
+  aktif: boolean;
+  onMintaModeAdmin: () => void;
+}
+
+type SubTabRamStartup = 'ram' | 'startup';
+
+interface StateModalTutup {
+  namaAplikasi: string;
+  pids: number[];
+  jumlahProses: number;
+  totalMemoryByte: number;
+  mode: 'halus' | 'paksa';
+}
+
+export function HalamanRamStartup({
+  isAdmin,
+  aktif,
+  onMintaModeAdmin,
+}: HalamanRamStartupProps) {
+  const [subTab, setSubTab] = useState<SubTabRamStartup>('ram');
+  const [infoRam, setInfoRam] = useState<InfoRam | null>(null);
+  const [daftarGrup, setDaftarGrup] = useState<GrupProsesRam[]>([]);
+  const [tampilkanSistem, setTampilkanSistem] = useState(false);
+  const [grupTerbuka, setGrupTerbuka] = useState<Set<string>>(new Set());
+  const [sedangMuatRam, setSedangMuatRam] = useState(false);
+  const [pesanErrorRam, setPesanErrorRam] = useState<string | null>(null);
+  const [pesanStatusRam, setPesanStatusRam] = useState<string | null>(null);
+  const [modalTutup, setModalTutup] = useState<StateModalTutup | null>(null);
+  const [sedangMenutupApp, setSedangMenutupApp] = useState(false);
+
+  const [daftarStartup, setDaftarStartup] = useState<ItemStartup[]>([]);
+  const [sedangMuatStartup, setSedangMuatStartup] = useState(false);
+  const [sudahMuatStartup, setSudahMuatStartup] = useState(false);
+  const [sedangUbahStartupId, setSedangUbahStartupId] = useState<string | null>(null);
+  const [pesanErrorStartup, setPesanErrorStartup] = useState<string | null>(null);
+
+  const sedangFetchRamRef = useRef(false);
+
+  const muatSnapshotRam = useCallback(async (tampilkanSpinner = false) => {
+    if (sedangFetchRamRef.current) {
+      return;
+    }
+    sedangFetchRamRef.current = true;
+    if (tampilkanSpinner) {
+      setSedangMuatRam(true);
+    }
+    try {
+      const snapshot = await window.cleandowsApi.ambilSnapshotRam();
+      setInfoRam(snapshot.infoRam);
+      setDaftarGrup(snapshot.daftarGrup);
+      setPesanErrorRam(null);
+    } catch (err) {
+      setPesanErrorRam(
+        err instanceof Error ? err.message : 'Gagal memuat snapshot penggunaan RAM.',
+      );
+    } finally {
+      sedangFetchRamRef.current = false;
+      if (tampilkanSpinner) {
+        setSedangMuatRam(false);
+      }
+    }
+  }, []);
+
+  useEffect(() => {
+    if (!aktif) {
+      return;
+    }
+
+    let dibatalkan = false;
+    let timerId: number | null = null;
+
+    const jalankanMuat = () => {
+      if (dibatalkan || document.hidden) {
+        return;
+      }
+      void muatSnapshotRam(false);
+    };
+
+    const mulaiPolling = () => {
+      if (timerId !== null) {
+        window.clearInterval(timerId);
+        timerId = null;
+      }
+      if (!document.hidden && !dibatalkan) {
+        jalankanMuat();
+        timerId = window.setInterval(jalankanMuat, 3000);
+      }
+    };
+
+    const hentikanPolling = () => {
+      if (timerId !== null) {
+        window.clearInterval(timerId);
+        timerId = null;
+      }
+    };
+
+    const tanganiVisibilitas = () => {
+      if (document.hidden) {
+        hentikanPolling();
+      } else {
+        mulaiPolling();
+      }
+    };
+
+    mulaiPolling();
+    document.addEventListener('visibilitychange', tanganiVisibilitas);
+
+    return () => {
+      dibatalkan = true;
+      hentikanPolling();
+      document.removeEventListener('visibilitychange', tanganiVisibilitas);
+    };
+  }, [aktif, muatSnapshotRam]);
+
+  const muatDaftarStartup = useCallback(async () => {
+    setSedangMuatStartup(true);
+    setPesanErrorStartup(null);
+    try {
+      const items = await window.cleandowsApi.daftarStartup();
+      setDaftarStartup(items);
+      setSudahMuatStartup(true);
+    } catch (err) {
+      setPesanErrorStartup(
+        err instanceof Error ? err.message : 'Gagal memuat daftar aplikasi startup.',
+      );
+    } finally {
+      setSedangMuatStartup(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    if (aktif && (subTab === 'startup' || !sudahMuatStartup)) {
+      void muatDaftarStartup();
+    }
+  }, [aktif, subTab, isAdmin, sudahMuatStartup, muatDaftarStartup]);
+
+  const tanganiToggleDetailGrup = (namaAplikasi: string) => {
+    setGrupTerbuka((sebelumnya) => {
+      const berikutnya = new Set(sebelumnya);
+      if (berikutnya.has(namaAplikasi)) {
+        berikutnya.delete(namaAplikasi);
+      } else {
+        berikutnya.add(namaAplikasi);
+      }
+      return berikutnya;
+    });
+  };
+
+  const tanganiKonfirmasiTutup = async () => {
+    if (!modalTutup || sedangMenutupApp) {
+      return;
+    }
+
+    const target = modalTutup;
+    setSedangMenutupApp(true);
+    setPesanErrorRam(null);
+    setPesanStatusRam(null);
+
+    try {
+      const hasil = await window.cleandowsApi.tutupAplikasi(target.pids, target.mode);
+
+      if (hasil.status === 'masihAktif' && target.mode === 'halus') {
+        setModalTutup({
+          ...target,
+          mode: 'paksa',
+        });
+        await muatSnapshotRam(false);
+        return;
+      }
+
+      setModalTutup(null);
+
+      if (hasil.status === 'ditutup') {
+        setPesanStatusRam(
+          hasil.pesan || `${target.namaAplikasi} berhasil ditutup.`,
+        );
+      } else {
+        setPesanErrorRam(
+          hasil.pesan || `Tidak dapat menutup ${target.namaAplikasi}.`,
+        );
+      }
+
+      await muatSnapshotRam(false);
+    } catch (err) {
+      setModalTutup(null);
+      setPesanErrorRam(
+        err instanceof Error ? err.message : 'Gagal menutup aplikasi.',
+      );
+    } finally {
+      setSedangMenutupApp(false);
+    }
+  };
+
+  const tanganiToggleStartup = async (item: ItemStartup) => {
+    if (!item.bisaDiubah || sedangUbahStartupId) {
+      return;
+    }
+
+    const statusBaru = !item.aktif;
+    setSedangUbahStartupId(item.id);
+    setPesanErrorStartup(null);
+
+    try {
+      const hasil = await window.cleandowsApi.ubahStatusStartup({
+        id: item.id,
+        sumber: item.sumber,
+        namaNilai: item.namaNilai,
+        aktif: statusBaru,
+      });
+
+      if (!hasil.berhasil) {
+        setPesanErrorStartup(
+          hasil.alasan ?? `Gagal mengubah status startup untuk ${item.nama}.`,
+        );
+        return;
+      }
+
+      setDaftarStartup((sebelumnya) =>
+        sebelumnya.map((entri) =>
+          entri.id === item.id ? { ...entri, aktif: statusBaru } : entri,
+        ),
+      );
+    } catch (err) {
+      setPesanErrorStartup(
+        err instanceof Error ? err.message : 'Gagal memperbarui entri startup.',
+      );
+    } finally {
+      setSedangUbahStartupId(null);
+    }
+  };
+
+  const daftarGrupDitampilkan = useMemo(() => {
+    if (tampilkanSistem) {
+      return daftarGrup;
+    }
+    return daftarGrup.filter((grup) => !grup.adalahSistem);
+  }, [daftarGrup, tampilkanSistem]);
+
+  const persenTerpakai = infoRam?.persentaseTerpakai ?? 0;
+  const warnaAksenTerpakai =
+    persenTerpakai >= 85 ? 'merah' : persenTerpakai >= 70 ? 'amber' : 'biru';
+
+  return (
+    <div className="flex h-full flex-col">
+      <div className="flex-1 space-y-5 overflow-y-auto p-6 pb-8">
+        <section className="space-y-4">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <h1 className="text-lg font-bold text-utama">RAM &amp; Startup</h1>
+              <p className="mt-1 text-sm text-sekunder">
+                Pantau pemakaian memori secara langsung dan kelola aplikasi yang berjalan saat Windows menyala.
+              </p>
+            </div>
+
+            <span className="inline-flex items-center gap-1.5 rounded-full border border-garis bg-permukaan px-3 py-1 text-[11px] font-medium text-sekunder">
+              <Activity className="h-3.5 w-3.5 text-aksen-emerald" />
+              Pembaruan otomatis tiap 3 detik saat aktif
+            </span>
+          </div>
+
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+            <KartuRingkasanMetrik
+              judul="Total RAM"
+              nilaiUtama={infoRam ? formatByte(infoRam.totalByte) : 'Memuat...'}
+              subjudul="Kapasitas memori fisik sistem"
+              warnaAksen="biru"
+              ikon={<MemoryStick className="h-4 w-4" />}
+            />
+            <KartuRingkasanMetrik
+              judul="RAM Terpakai"
+              nilaiUtama={infoRam ? formatByte(infoRam.terpakaiByte) : 'Memuat...'}
+              subjudul={infoRam ? `${persenTerpakai}% sedang digunakan` : 'Mengukur...'}
+              persentase={infoRam ? persenTerpakai : undefined}
+              warnaAksen={warnaAksenTerpakai}
+              ikon={<Cpu className="h-4 w-4" />}
+            />
+            <KartuRingkasanMetrik
+              judul="RAM Tersedia"
+              nilaiUtama={infoRam ? formatByte(infoRam.tersediaByte) : 'Memuat...'}
+              subjudul={
+                infoRam
+                  ? `${Math.max(0, 100 - persenTerpakai)}% memori bebas`
+                  : 'Mengukur...'
+              }
+              warnaAksen="emerald"
+              ikon={<Activity className="h-4 w-4" />}
+            />
+          </div>
+        </section>
+
+        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-garis pb-3">
+          <div className="inline-flex rounded-xl border border-garis bg-permukaan p-1">
+            <button
+              type="button"
+              onClick={() => setSubTab('ram')}
+              className={`inline-flex items-center gap-2 rounded-lg px-4 py-2 text-xs font-semibold transition ${
+                subTab === 'ram'
+                  ? 'bg-aksen-biru text-white shadow-xs'
+                  : 'text-sekunder hover:text-utama'
+              }`}
+            >
+              <Activity className="h-3.5 w-3.5" />
+              Aplikasi Berjalan (RAM)
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setSubTab('startup')}
+              className={`inline-flex items-center gap-2 rounded-lg px-4 py-2 text-xs font-semibold transition ${
+                subTab === 'startup'
+                  ? 'bg-aksen-biru text-white shadow-xs'
+                  : 'text-sekunder hover:text-utama'
+              }`}
+            >
+              <Power className="h-3.5 w-3.5" />
+              Aplikasi Startup
+            </button>
+          </div>
+
+          {subTab === 'ram' ? (
+            <div className="flex flex-wrap items-center gap-3">
+              <label className="inline-flex cursor-pointer items-center gap-2 rounded-xl border border-garis bg-permukaan px-3 py-1.5 text-xs font-medium text-utama select-none">
+                <input
+                  type="checkbox"
+                  checked={tampilkanSistem}
+                  onChange={(e) => setTampilkanSistem(e.target.checked)}
+                  className="h-3.5 w-3.5 rounded accent-aksen-biru"
+                />
+                Tampilkan proses sistem (baca saja)
+              </label>
+
+              <button
+                type="button"
+                onClick={() => void muatSnapshotRam(true)}
+                disabled={sedangMuatRam}
+                className="inline-flex items-center gap-1.5 rounded-xl border border-garis bg-permukaan px-3 py-1.5 text-xs font-medium text-utama transition hover:bg-permukaan-2 disabled:opacity-60"
+              >
+                <RefreshCw className={`h-3.5 w-3.5 ${sedangMuatRam ? 'animate-spin' : ''}`} />
+                Segarkan
+              </button>
+            </div>
+          ) : (
+            <button
+              type="button"
+              onClick={() => void muatDaftarStartup()}
+              disabled={sedangMuatStartup}
+              className="inline-flex items-center gap-1.5 rounded-xl border border-garis bg-permukaan px-3 py-1.5 text-xs font-medium text-utama transition hover:bg-permukaan-2 disabled:opacity-60"
+            >
+              <RefreshCw
+                className={`h-3.5 w-3.5 ${sedangMuatStartup ? 'animate-spin' : ''}`}
+              />
+              Muat Ulang Startup
+            </button>
+          )}
+        </div>
+
+        {subTab === 'ram' && (
+          <section className="space-y-3">
+            {pesanErrorRam && (
+              <div className="flex items-start gap-3 rounded-2xl border border-aksen-merah/30 bg-aksen-merah/10 p-4 text-sm text-aksen-merah">
+                <AlertCircle className="mt-0.5 h-5 w-5 shrink-0" />
+                <div>
+                  <p className="font-semibold">Kendala Memuat / Menutup Proses</p>
+                  <p className="mt-0.5 text-xs leading-relaxed">{pesanErrorRam}</p>
+                </div>
+              </div>
+            )}
+
+            {pesanStatusRam && (
+              <div className="flex items-center gap-3 rounded-2xl border border-aksen-emerald/35 bg-aksen-emerald/10 px-4 py-3 text-xs font-medium text-aksen-emerald">
+                <CheckCircle2 className="h-4 w-4 shrink-0" />
+                <span>{pesanStatusRam}</span>
+              </div>
+            )}
+
+            {daftarGrupDitampilkan.length === 0 ? (
+              <div className="rounded-2xl border border-dashed border-garis bg-permukaan/50 p-10 text-center text-xs text-sekunder">
+                {infoRam
+                  ? 'Tidak ada aplikasi pengguna yang sedang berjalan pada tampilan ini.'
+                  : 'Memuat daftar aplikasi yang sedang berjalan...'}
+              </div>
+            ) : (
+              <div className="space-y-2.5">
+                {daftarGrupDitampilkan.map((grup) => {
+                  const terbuka = grupTerbuka.has(grup.namaAplikasi);
+                  const pids = grup.prosesList.map((p) => p.pid);
+
+                  return (
+                    <div
+                      key={grup.namaAplikasi}
+                      className="rounded-xl border border-garis bg-permukaan transition"
+                    >
+                      <div className="flex flex-wrap items-center justify-between gap-3 p-3.5">
+                        <div className="flex min-w-0 flex-1 items-center gap-3">
+                          <button
+                            type="button"
+                            onClick={() => tanganiToggleDetailGrup(grup.namaAplikasi)}
+                            aria-expanded={terbuka}
+                            aria-label={`Lihat rincian PID ${grup.namaAplikasi}`}
+                            className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-garis bg-latar/60 text-sekunder transition hover:text-utama"
+                          >
+                            {terbuka ? (
+                              <ChevronDown className="h-4 w-4" />
+                            ) : (
+                              <ChevronRight className="h-4 w-4" />
+                            )}
+                          </button>
+
+                          <div className="min-w-0 flex-1">
+                            <div className="flex flex-wrap items-center gap-2">
+                              <span className="truncate text-sm font-semibold text-utama">
+                                {grup.namaAplikasi}
+                              </span>
+
+                              <span className="rounded-full bg-permukaan-2 px-2 py-0.5 text-[11px] font-medium text-sekunder">
+                                {grup.jumlahProses} proses
+                              </span>
+
+                              {grup.adalahSistem && (
+                                <span className="inline-flex items-center gap-1 rounded-full bg-aksen-amber/15 px-2 py-0.5 text-[11px] font-medium text-aksen-amber">
+                                  <Shield className="h-3 w-3" />
+                                  Sistem
+                                </span>
+                              )}
+                            </div>
+                          </div>
+                        </div>
+
+                        <div className="flex items-center gap-3">
+                          <span className="text-sm font-bold text-utama">
+                            {formatByte(grup.totalMemoryByte)}
+                          </span>
+
+                          {grup.bolehTutup ? (
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setModalTutup({
+                                  namaAplikasi: grup.namaAplikasi,
+                                  pids,
+                                  jumlahProses: grup.jumlahProses,
+                                  totalMemoryByte: grup.totalMemoryByte,
+                                  mode: 'halus',
+                                })
+                              }
+                              className="inline-flex items-center gap-1.5 rounded-xl border border-aksen-merah/35 bg-aksen-merah/10 px-3 py-1.5 text-xs font-semibold text-aksen-merah transition hover:bg-aksen-merah/20"
+                            >
+                              <XCircle className="h-3.5 w-3.5" />
+                              Tutup
+                            </button>
+                          ) : (
+                            <button
+                              type="button"
+                              disabled
+                              className="inline-flex cursor-not-allowed items-center gap-1.5 rounded-xl border border-garis bg-permukaan-2 px-3 py-1.5 text-xs font-medium text-sekunder opacity-75"
+                            >
+                              <Lock className="h-3.5 w-3.5" />
+                              {grup.adalahSistem ? 'Sistem · Dilindungi' : 'Dilindungi'}
+                            </button>
+                          )}
+                        </div>
+                      </div>
+
+                      {terbuka && (
+                        <div className="border-t border-garis bg-latar/50 px-4 py-3">
+                          <ul className="divide-y divide-garis rounded-xl border border-garis bg-permukaan text-xs">
+                            {grup.prosesList.map((proses) => (
+                              <li
+                                key={proses.pid}
+                                className="flex flex-wrap items-center justify-between gap-2 px-3 py-2"
+                              >
+                                <div className="min-w-0">
+                                  <span className="font-medium text-utama">{proses.nama}</span>
+                                  <span className="ml-2 font-mono text-[11px] text-sekunder">
+                                    PID {proses.pid}
+                                  </span>
+                                  {proses.judulJendela && (
+                                    <p className="truncate text-[11px] text-sekunder">
+                                      {proses.judulJendela}
+                                    </p>
+                                  )}
+                                </div>
+                                <span className="shrink-0 font-semibold text-utama">
+                                  {formatByte(proses.memoryByte)}
+                                </span>
+                              </li>
+                            ))}
+                          </ul>
+                        </div>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </section>
+        )}
+
+        {subTab === 'startup' && (
+          <section className="space-y-3">
+            {pesanErrorStartup && (
+              <div className="flex items-start gap-3 rounded-2xl border border-aksen-merah/30 bg-aksen-merah/10 p-4 text-sm text-aksen-merah">
+                <AlertCircle className="mt-0.5 h-5 w-5 shrink-0" />
+                <div>
+                  <p className="font-semibold">Kendala Pengaturan Startup</p>
+                  <p className="mt-0.5 text-xs leading-relaxed">{pesanErrorStartup}</p>
+                </div>
+              </div>
+            )}
+
+            {!isAdmin && (
+              <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-aksen-amber/30 bg-aksen-amber/10 px-4 py-2.5 text-xs text-aksen-amber">
+                <span>
+                  Entri startup berlabel Sistem membutuhkan Mode Admin agar dapat diubah.
+                </span>
+                <button
+                  type="button"
+                  onClick={onMintaModeAdmin}
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-aksen-amber/40 bg-aksen-amber/15 px-2.5 py-1 font-semibold text-aksen-amber transition hover:bg-aksen-amber/25"
+                >
+                  <Shield className="h-3.5 w-3.5" />
+                  Aktifkan Mode Admin
+                </button>
+              </div>
+            )}
+
+            {sedangMuatStartup && daftarStartup.length === 0 ? (
+              <div className="rounded-2xl border border-dashed border-garis bg-permukaan/50 p-10 text-center text-xs text-sekunder">
+                Memuat daftar aplikasi startup Windows...
+              </div>
+            ) : daftarStartup.length === 0 ? (
+              <div className="rounded-2xl border border-dashed border-garis bg-permukaan/50 p-10 text-center text-xs text-sekunder">
+                Tidak ada entri aplikasi startup yang terdeteksi.
+              </div>
+            ) : (
+              <div className="space-y-2.5">
+                {daftarStartup.map((item) => {
+                  const sedangDiproses = sedangUbahStartupId === item.id;
+                  const terkunci = !item.bisaDiubah;
+                  const adalahSumberSistem = item.perluAdmin;
+
+                  return (
+                    <div
+                      key={item.id}
+                      className="flex flex-wrap items-center justify-between gap-4 rounded-xl border border-garis bg-permukaan p-4"
+                    >
+                      <div className="min-w-0 flex-1">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <span className="text-sm font-semibold text-utama">
+                            {item.nama}
+                          </span>
+
+                          <span
+                            className={`rounded-full px-2 py-0.5 text-[11px] font-medium ${
+                              adalahSumberSistem
+                                ? 'bg-aksen-amber/15 text-aksen-amber'
+                                : 'bg-aksen-biru/15 text-aksen-biru'
+                            }`}
+                          >
+                            {adalahSumberSistem ? 'Sistem' : 'User'} · {item.labelSumber}
+                          </span>
+
+                          {terkunci && !isAdmin && (
+                            <>
+                              <span className="inline-flex items-center gap-1 rounded-full bg-aksen-amber/15 px-2 py-0.5 text-[11px] font-medium text-aksen-amber">
+                                <Lock className="h-3 w-3" />
+                                Perlu Mode Admin
+                              </span>
+                              <button
+                                type="button"
+                                onClick={onMintaModeAdmin}
+                                className="rounded-lg border border-aksen-amber/40 bg-aksen-amber/10 px-2 py-0.5 text-[11px] font-medium text-aksen-amber transition hover:bg-aksen-amber/20"
+                              >
+                                Aktifkan
+                              </button>
+                            </>
+                          )}
+                        </div>
+
+                        <p className="mt-1 font-mono text-[11px] break-all text-sekunder">
+                          {item.perintah}
+                        </p>
+                      </div>
+
+                      <div className="flex shrink-0 items-center gap-3">
+                        <span
+                          className={`text-xs font-semibold ${
+                            item.aktif ? 'text-aksen-emerald' : 'text-sekunder'
+                          }`}
+                        >
+                          {item.aktif ? 'Aktif' : 'Nonaktif'}
+                        </span>
+
+                        <button
+                          type="button"
+                          role="switch"
+                          aria-checked={item.aktif}
+                          aria-label={`Ubah status startup ${item.nama}`}
+                          disabled={terkunci || sedangDiproses}
+                          onClick={() => void tanganiToggleStartup(item)}
+                          className={`relative inline-flex h-6 w-11 shrink-0 items-center rounded-full transition-colors focus:outline-none disabled:cursor-not-allowed disabled:opacity-50 ${
+                            item.aktif ? 'bg-aksen-emerald' : 'bg-permukaan-2'
+                          }`}
+                        >
+                          <span
+                            className={`inline-block h-4 w-4 transform rounded-full bg-white shadow-xs transition-transform ${
+                              item.aktif ? 'translate-x-6' : 'translate-x-1'
+                            }`}
+                          />
+                        </button>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </section>
+        )}
+      </div>
+
+      <ModalKonfirmasi
+        terbuka={Boolean(modalTutup)}
+        judul={
+          modalTutup?.mode === 'paksa'
+            ? 'Tutup Paksa Aplikasi?'
+            : 'Tutup Aplikasi'
+        }
+        deskripsi={
+          modalTutup?.mode === 'paksa'
+            ? 'Aplikasi belum menutup setelah permintaan tutup halus. Menutup paksa akan langsung menghentikan seluruh prosesnya.'
+            : 'Tutup aplikasi ini? Simpan pekerjaanmu dulu agar data tidak hilang.'
+        }
+        daftarItem={
+          modalTutup
+            ? [
+                `${modalTutup.namaAplikasi} (${modalTutup.jumlahProses} proses • ${formatByte(modalTutup.totalMemoryByte)})`,
+              ]
+            : undefined
+        }
+        peringatan={
+          modalTutup?.mode === 'paksa'
+            ? 'Data yang belum disimpan pada aplikasi ini dapat hilang jika ditutup paksa.'
+            : undefined
+        }
+        labelKonfirmasi={
+          modalTutup?.mode === 'paksa' ? 'Tutup Paksa' : 'Tutup Aplikasi'
+        }
+        bahaya={modalTutup?.mode === 'paksa'}
+        sedangMemproses={sedangMenutupApp}
+        onKonfirmasi={() => void tanganiKonfirmasiTutup()}
+        onBatal={() => {
+          if (!sedangMenutupApp) {
+            setModalTutup(null);
+          }
+        }}
+      />
+    </div>
+  );
+}

@@ -14,7 +14,6 @@
     "dist:dir": "npm run build && electron-builder --win dir"
   },
   "dependencies": {
-    "electron": "^35.0.0",
     "lucide-react": "^0.511.0",
     "react": "^19.1.0",
     "react-dom": "^19.1.0"
@@ -27,6 +26,7 @@
     "@vitejs/plugin-react": "^4.4.0",
     "concurrently": "^9.1.2",
     "cross-env": "^7.0.3",
+    "electron": "^35.0.0",
     "electron-builder": "^26.0.12",
     "tailwindcss": "^4.1.0",
     "typescript": "^5.8.0",
