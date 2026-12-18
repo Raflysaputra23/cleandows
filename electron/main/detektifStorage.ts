@@ -1,6 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import type {
+  HasilDetektifStorage,
   InfoDrive,
   ItemBiangKerok,
   ItemInstallerDownloads,
@@ -1039,6 +1040,308 @@ export async function pindaiPohonStorage(opsi: {
     laporProgress(rootSiap, true, true);
   }
   return hasilRoot;
+}
+
+export interface HasilScanSatuDrive {
+  driveRoot: string;
+  pohonRoot: NodeStorage;
+  biangKerok: HasilDetektifStorage['biangKerok'];
+}
+
+export function gabungkanHasilDetektifStorage(
+  daftarHasil: HasilScanSatuDrive[],
+  driveRootsTerpilih: string[],
+  dibatalkan: boolean,
+): HasilDetektifStorage {
+  if (driveRootsTerpilih.length <= 1) {
+    const rootTunggal = daftarHasil[0]?.driveRoot ?? driveRootsTerpilih[0] ?? 'C:\\';
+    const hasilTunggal = daftarHasil[0];
+    if (hasilTunggal) {
+      return {
+        driveRoot: hasilTunggal.driveRoot,
+        driveRoots: [hasilTunggal.driveRoot],
+        biangKerok: hasilTunggal.biangKerok,
+        pohonRoot: hasilTunggal.pohonRoot,
+        dibatalkan,
+      };
+    }
+
+    return {
+      driveRoot: rootTunggal,
+      driveRoots: [rootTunggal],
+      biangKerok: {
+        fileSistem: [],
+        topAppData: [],
+        installerDownloads: [],
+      },
+      pohonRoot: buatNodeFolderKosong(rootTunggal, rootTunggal, false),
+      dibatalkan,
+    };
+  }
+
+  const labelHuruf = driveRootsTerpilih.map((r) => `${r[0].toUpperCase()}:`).join(', ');
+  const anakDrive = daftarHasil
+    .map((item) => item.pohonRoot)
+    .sort((a, b) => b.ukuranByte - a.ukuranByte);
+  const totalUkuran = anakDrive.reduce((akum, node) => akum + node.ukuranByte, 0);
+
+  const pohonRoot: NodeStorage = {
+    nama: `Semua Drive Terpilih (${labelHuruf})`,
+    path: `MULTI_DRIVE::${driveRootsTerpilih.join('|')}`,
+    ukuranByte: totalUkuran,
+    apakahFolder: true,
+    aksesDitolak: false,
+    bolehPindahRecycleBin: false,
+    anak: anakDrive,
+  };
+
+  const mapFileSistem = new Map<string, ItemBiangKerok>();
+  const mapTopAppData = new Map<string, NodeStorage>();
+  const mapInstallerDownloads = new Map<string, ItemInstallerDownloads>();
+
+  for (const hasil of daftarHasil) {
+    for (const item of hasil.biangKerok.fileSistem) {
+      if (!item.tersedia && !item.aksesDitolak) {
+        continue;
+      }
+      const kunci = normalisasiPathWindows(item.path);
+      const lama = mapFileSistem.get(kunci);
+      if (!lama || item.ukuranByte > lama.ukuranByte || (item.aksesDitolak && !lama.aksesDitolak)) {
+        mapFileSistem.set(kunci, item);
+      }
+    }
+
+    for (const item of hasil.biangKerok.topAppData) {
+      const kunci = normalisasiPathWindows(item.path);
+      const lama = mapTopAppData.get(kunci);
+      if (!lama || item.ukuranByte > lama.ukuranByte) {
+        mapTopAppData.set(kunci, item);
+      }
+    }
+
+    for (const item of hasil.biangKerok.installerDownloads) {
+      const kunci = normalisasiPathWindows(item.path);
+      const lama = mapInstallerDownloads.get(kunci);
+      if (!lama || item.ukuranByte > lama.ukuranByte) {
+        mapInstallerDownloads.set(kunci, item);
+      }
+    }
+  }
+
+  const fileSistem = Array.from(mapFileSistem.values()).sort(
+    (a, b) =>
+      b.ukuranByte - a.ukuranByte ||
+      Number(b.aksesDitolak) - Number(a.aksesDitolak) ||
+      a.path.localeCompare(b.path),
+  );
+  const topAppData = Array.from(mapTopAppData.values())
+    .sort((a, b) => b.ukuranByte - a.ukuranByte)
+    .slice(0, MAKS_TOP_APPDATA);
+  const installerDownloads = Array.from(mapInstallerDownloads.values()).sort(
+    (a, b) => b.ukuranByte - a.ukuranByte,
+  );
+
+  // Tampilkan info lokasi drive lain hanya jika seluruh drive terpilih memang tidak memuatnya
+  const adaDriveTanpaAppDataLain = daftarHasil.some((h) => !h.biangKerok.appDataDiDriveLain);
+  const appDataDiDriveLain =
+    daftarHasil.length > 0 && !adaDriveTanpaAppDataLain
+      ? daftarHasil.map((h) => h.biangKerok.appDataDiDriveLain).find(Boolean)
+      : undefined;
+
+  const adaDriveTanpaDownloadsLain = daftarHasil.some((h) => !h.biangKerok.downloadsDiDriveLain);
+  const downloadsDiDriveLain =
+    daftarHasil.length > 0 && !adaDriveTanpaDownloadsLain
+      ? daftarHasil.map((h) => h.biangKerok.downloadsDiDriveLain).find(Boolean)
+      : undefined;
+
+  return {
+    driveRoot: driveRootsTerpilih.join(', '),
+    driveRoots: [...driveRootsTerpilih],
+    biangKerok: {
+      fileSistem,
+      topAppData,
+      installerDownloads,
+      ...(appDataDiDriveLain ? { appDataDiDriveLain } : {}),
+      ...(downloadsDiDriveLain ? { downloadsDiDriveLain } : {}),
+    },
+    pohonRoot,
+    dibatalkan,
+  };
+}
+
+export async function pindaiMultiDriveStorage(opsi: {
+  driveRoots: string[];
+  daftarDrive?: InfoDrive[];
+  signal?: AbortSignal;
+  onProgress?: (p: ProgressScan) => void;
+  pindaiPohon?: (opsiPohon: {
+    rootPath: string;
+    totalTerpakaiDriveByte?: number;
+    signal?: AbortSignal;
+    onProgress?: (p: ProgressScan) => void;
+  }) => Promise<NodeStorage>;
+  pindaiBiangKerok?: (opsiBiangKerok: {
+    driveRoot: string;
+    pohonTerpindai?: NodeStorage;
+    signal?: AbortSignal;
+    onProgress?: (p: ProgressScan) => void;
+  }) => Promise<HasilDetektifStorage['biangKerok']>;
+}): Promise<HasilDetektifStorage> {
+  if (opsi.driveRoots.length === 0) {
+    throw new Error('Daftar drive yang dipilih tidak boleh kosong.');
+  }
+
+  const pindaiPohonFn = opsi.pindaiPohon ?? pindaiPohonStorage;
+  const pindaiBiangKerokFn = opsi.pindaiBiangKerok ?? pindaiBiangKerokUmum;
+
+  const cariTotalTerpakai = (driveRoot: string): number | undefined => {
+    const infoDrive = opsi.daftarDrive?.find(
+      (drive) => drive.root.trim().toLowerCase() === driveRoot.toLowerCase(),
+    );
+    return infoDrive && infoDrive.terpakaiByte > 0 ? infoDrive.terpakaiByte : undefined;
+  };
+
+  // Pertahankan jalur tunggal tanpa modifikasi agar kompatibel penuh dengan alur lama
+  if (opsi.driveRoots.length === 1) {
+    const driveRoot = opsi.driveRoots[0];
+    const totalTerpakaiDriveByte = cariTotalTerpakai(driveRoot);
+
+    const pohonRoot = await pindaiPohonFn({
+      rootPath: driveRoot,
+      ...(totalTerpakaiDriveByte ? { totalTerpakaiDriveByte } : {}),
+      signal: opsi.signal,
+      onProgress: opsi.onProgress,
+    });
+    const biangKerok = await pindaiBiangKerokFn({
+      driveRoot,
+      pohonTerpindai: pohonRoot,
+      signal: opsi.signal,
+      onProgress: opsi.onProgress,
+    });
+
+    return gabungkanHasilDetektifStorage(
+      [{ driveRoot, pohonRoot, biangKerok }],
+      [driveRoot],
+      Boolean(opsi.signal?.aborted),
+    );
+  }
+
+  const jumlahDrive = opsi.driveRoots.length;
+  const daftarTerpakai = opsi.driveRoots.map((root) => cariTotalTerpakai(root));
+  const semuaTerpakaiDiketahui = daftarTerpakai.every(
+    (nilai): nilai is number => typeof nilai === 'number' && nilai > 0,
+  );
+
+  let bobotDrive: number[];
+  if (semuaTerpakaiDiketahui) {
+    const totalSemua = daftarTerpakai.reduce((akum, nilai) => akum + nilai, 0);
+    const bobotMentah = daftarTerpakai.map((nilai) => Math.max(0.05, nilai / totalSemua));
+    const totalBobot = bobotMentah.reduce((akum, nilai) => akum + nilai, 0);
+    bobotDrive = bobotMentah.map((nilai) => nilai / totalBobot);
+  } else {
+    bobotDrive = opsi.driveRoots.map(() => 1 / jumlahDrive);
+  }
+
+  const segmenDrive: Array<{ mulai: number; selesai: number }> = [];
+  let kursorPersen = 0;
+  for (let i = 0; i < jumlahDrive; i += 1) {
+    const mulai = kursorPersen;
+    const selesai = i === jumlahDrive - 1 ? 100 : kursorPersen + bobotDrive[i] * 100;
+    segmenDrive.push({ mulai, selesai });
+    kursorPersen = selesai;
+  }
+
+  const daftarHasil: HasilScanSatuDrive[] = [];
+  let akumulasiByteSelesai = 0;
+  let persenTertinggi = 0;
+
+  for (let i = 0; i < jumlahDrive; i += 1) {
+    if (opsi.signal?.aborted) {
+      break;
+    }
+
+    const driveRoot = opsi.driveRoots[i];
+    const segmen = segmenDrive[i];
+    const prefixLabel = `[Drive ${i + 1}/${jumlahDrive} - ${driveRoot}]`;
+    const totalTerpakaiDriveByte = daftarTerpakai[i];
+
+    const kirimProgressGabungan = (progress: ProgressScan) => {
+      if (opsi.signal?.aborted) {
+        return;
+      }
+
+      let persenBaru: number | undefined;
+      if (typeof progress.persen === 'number' && Number.isFinite(progress.persen)) {
+        const persenLokal = Math.min(100, Math.max(0, progress.persen));
+        const terpetakan = Math.round(
+          segmen.mulai + (persenLokal / 100) * (segmen.selesai - segmen.mulai),
+        );
+        persenTertinggi = Math.max(persenTertinggi, Math.min(100, terpetakan));
+        persenBaru = persenTertinggi;
+      }
+
+      const labelAktif = progress.labelAktif.startsWith(prefixLabel)
+        ? progress.labelAktif
+        : `${prefixLabel} ${progress.labelAktif}`;
+
+      opsi.onProgress?.({
+        ...progress,
+        labelAktif,
+        terhitungByte: akumulasiByteSelesai + (progress.terhitungByte ?? 0),
+        ...(persenBaru !== undefined ? { persen: persenBaru } : {}),
+      });
+    };
+
+    const persenAwal = Math.max(persenTertinggi, Math.round(segmen.mulai));
+    persenTertinggi = persenAwal;
+    opsi.onProgress?.({
+      tahap: 'pohon-storage',
+      labelAktif: `${prefixLabel} Memindai ${driveRoot}...`,
+      persen: persenAwal,
+      terhitungByte: akumulasiByteSelesai,
+    });
+
+    const pohonRoot = await pindaiPohonFn({
+      rootPath: driveRoot,
+      ...(totalTerpakaiDriveByte ? { totalTerpakaiDriveByte } : {}),
+      signal: opsi.signal,
+      onProgress: kirimProgressGabungan,
+    });
+
+    if (opsi.signal?.aborted) {
+      daftarHasil.push({
+        driveRoot,
+        pohonRoot,
+        biangKerok: {
+          fileSistem: [],
+          topAppData: [],
+          installerDownloads: [],
+        },
+      });
+      break;
+    }
+
+    const biangKerok = await pindaiBiangKerokFn({
+      driveRoot,
+      pohonTerpindai: pohonRoot,
+      signal: opsi.signal,
+      onProgress: kirimProgressGabungan,
+    });
+
+    akumulasiByteSelesai += pohonRoot.ukuranByte;
+    persenTertinggi = Math.max(persenTertinggi, Math.min(100, Math.round(segmen.selesai)));
+    daftarHasil.push({
+      driveRoot,
+      pohonRoot,
+      biangKerok,
+    });
+  }
+
+  return gabungkanHasilDetektifStorage(
+    daftarHasil,
+    opsi.driveRoots,
+    Boolean(opsi.signal?.aborted),
+  );
 }
 
 export async function bukaItemDiExplorer(

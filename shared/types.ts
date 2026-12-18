@@ -129,6 +129,7 @@ export interface NodeStorage {
 
 export interface HasilDetektifStorage {
   driveRoot: string;
+  driveRoots: string[];
   biangKerok: {
     fileSistem: ItemBiangKerok[];
     topAppData: NodeStorage[];
@@ -198,7 +199,7 @@ export interface CleandowsApi {
   scanSampah(): Promise<RingkasanScanSampah>;
   bersihkanSampah(kategoriIds: KategoriSampahId[]): Promise<RingkasanBersihSampah>;
   daftarDrive(): Promise<InfoDrive[]>;
-  scanDetektifStorage(driveRoot: string): Promise<HasilDetektifStorage>;
+  scanDetektifStorage(driveRoots: string | string[]): Promise<HasilDetektifStorage>;
   bukaDiExplorer(targetPath: string): Promise<void>;
   pindahKeRecycleBin(targetPath: string): Promise<{ berhasil: boolean; alasan?: string }>;
   ambilSnapshotRam(): Promise<{ infoRam: InfoRam; daftarGrup: GrupProsesRam[] }>;

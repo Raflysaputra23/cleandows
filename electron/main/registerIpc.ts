@@ -15,6 +15,7 @@ import type {
   StatusModeAdmin,
   SumberStartup,
 } from '../../shared/types';
+import { pindaiMultiDriveStorage } from './detektifStorage';
 
 export const CHANNEL_IPC = {
   ambilStatusAwal: 'app:ambilStatusAwal',
@@ -172,6 +173,30 @@ function validasiDriveRoot(raw: unknown): string {
     throw new Error('Drive root harus berupa huruf drive lokal yang valid (misalnya C:\\).');
   }
   return `${bersih[0].toUpperCase()}:\\`;
+}
+
+function validasiDaftarDriveRoot(raw: unknown): string[] {
+  if (typeof raw === 'string') {
+    return [validasiDriveRoot(raw)];
+  }
+  if (!Array.isArray(raw) || raw.length === 0) {
+    throw new Error('Daftar drive yang dipilih tidak boleh kosong.');
+  }
+
+  const hasil: string[] = [];
+  const sudahAda = new Set<string>();
+  for (let i = 0; i < raw.length; i += 1) {
+    if (!(i in raw)) {
+      throw new Error('Path drive root tidak valid.');
+    }
+    const driveRoot = validasiDriveRoot(raw[i]);
+    const kunci = driveRoot.toLowerCase();
+    if (!sudahAda.has(kunci)) {
+      sudahAda.add(kunci);
+      hasil.push(driveRoot);
+    }
+  }
+  return hasil;
 }
 
 function validasiPathAbsolutLokal(raw: unknown): string {
@@ -428,16 +453,11 @@ export function daftarHandlerIpc(ipcMain: IpcMainLike, deps: IpcServices): void 
 
   ipcMain.handle(
     CHANNEL_IPC.scanDetektifStorage,
-    async (event, rawDriveRoot): Promise<HasilDetektifStorage> => {
-      const driveRoot = validasiDriveRoot(rawDriveRoot);
+    async (event, rawDriveRoots): Promise<HasilDetektifStorage> => {
+      const driveRoots = validasiDaftarDriveRoot(rawDriveRoots);
       return jalankanDenganAbort('detektif', async (controller) => {
         try {
           const daftarDrive = await deps.daftarDriveLokal().catch(() => [] as InfoDrive[]);
-          const infoDrive = daftarDrive.find(
-            (drive) => drive.root.trim().toLowerCase() === driveRoot.toLowerCase(),
-          );
-          const totalTerpakaiDriveByte =
-            infoDrive && infoDrive.terpakaiByte > 0 ? infoDrive.terpakaiByte : undefined;
 
           const onProgress = (progress: ProgressScan) => {
             if (!controller.signal.aborted) {
@@ -445,25 +465,14 @@ export function daftarHandlerIpc(ipcMain: IpcMainLike, deps: IpcServices): void 
             }
           };
 
-          const pohonRoot = await deps.pindaiPohonStorage({
-            rootPath: driveRoot,
-            ...(totalTerpakaiDriveByte ? { totalTerpakaiDriveByte } : {}),
+          return await pindaiMultiDriveStorage({
+            driveRoots,
+            daftarDrive,
             signal: controller.signal,
             onProgress,
+            pindaiPohon: deps.pindaiPohonStorage,
+            pindaiBiangKerok: deps.pindaiBiangKerokUmum,
           });
-          const biangKerok = await deps.pindaiBiangKerokUmum({
-            driveRoot,
-            pohonTerpindai: pohonRoot,
-            signal: controller.signal,
-            onProgress,
-          });
-
-          return {
-            driveRoot,
-            biangKerok,
-            pohonRoot,
-            dibatalkan: controller.signal.aborted,
-          };
         } catch (err) {
           controller.abort();
           throw err;

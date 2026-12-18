@@ -4,12 +4,15 @@ import path from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { ExecFileRunner } from '../electron/main/jembatanWindows';
 import type { EnvPaths } from '../electron/main/penjagaKeamananPath';
+import type { HasilDetektifStorage, ProgressScan } from '../shared/types';
 import {
   BATAS_INSTALLER_BESAR_BYTE,
   bukaItemDiExplorer,
   daftarDriveLokal,
+  gabungkanHasilDetektifStorage,
   pindahItemKeRecycleBin,
   pindaiBiangKerokUmum,
+  pindaiMultiDriveStorage,
   pindaiPohonStorage,
 } from '../electron/main/detektifStorage';
 
@@ -587,5 +590,240 @@ describe('detektifStorage', () => {
     expect(hasilD.installerDownloads).toEqual([]);
     expect(hasilD.appDataDiDriveLain).toBeTruthy();
     expect(hasilD.downloadsDiDriveLain).toBeTruthy();
+  });
+
+  it('gabungkanHasilDetektifStorage menyusun pohon gabungan Opsi 1, menyaring file sistem yang ada, serta menjaga batas Top 5 AppData', () => {
+    const hasil = gabungkanHasilDetektifStorage(
+      [
+        {
+          driveRoot: 'C:\\',
+          pohonRoot: {
+            nama: 'C:\\',
+            path: 'C:\\',
+            ukuranByte: 3000,
+            apakahFolder: true,
+            aksesDitolak: false,
+            bolehPindahRecycleBin: false,
+            anak: [],
+          },
+          biangKerok: {
+            fileSistem: [
+              {
+                nama: 'pagefile.sys',
+                path: 'C:\\pagefile.sys',
+                ukuranByte: 2048,
+                penjelasan: 'Memori virtual',
+                tersedia: true,
+                aksesDitolak: false,
+              },
+              {
+                nama: 'swapfile.sys',
+                path: 'C:\\swapfile.sys',
+                ukuranByte: 0,
+                penjelasan: 'Swap file',
+                tersedia: false,
+                aksesDitolak: false,
+              },
+            ],
+            topAppData: [
+              {
+                nama: 'App1',
+                path: 'C:\\Users\\Rafly\\AppData\\Local\\App1',
+                ukuranByte: 500,
+                apakahFolder: true,
+                aksesDitolak: false,
+                bolehPindahRecycleBin: false,
+              },
+              {
+                nama: 'App2',
+                path: 'C:\\Users\\Rafly\\AppData\\Local\\App2',
+                ukuranByte: 900,
+                apakahFolder: true,
+                aksesDitolak: false,
+                bolehPindahRecycleBin: false,
+              },
+            ],
+            installerDownloads: [
+              {
+                nama: 'setup.exe',
+                path: 'C:\\Users\\Rafly\\Downloads\\setup.exe',
+                ukuranByte: 60_000_000,
+                ekstensi: '.exe',
+                diubahPadaMs: 1000,
+                bolehPindahRecycleBin: true,
+              },
+            ],
+          },
+        },
+        {
+          driveRoot: 'D:\\',
+          pohonRoot: {
+            nama: 'D:\\',
+            path: 'D:\\',
+            ukuranByte: 8000,
+            apakahFolder: true,
+            aksesDitolak: false,
+            bolehPindahRecycleBin: false,
+            anak: [],
+          },
+          biangKerok: {
+            fileSistem: [
+              {
+                nama: 'hiberfil.sys',
+                path: 'D:\\hiberfil.sys',
+                ukuranByte: 0,
+                penjelasan: 'Hibernate',
+                tersedia: false,
+                aksesDitolak: false,
+              },
+            ],
+            topAppData: [],
+            installerDownloads: [],
+            appDataDiDriveLain: 'C:\\',
+            downloadsDiDriveLain: 'C:\\',
+          },
+        },
+      ],
+      ['C:\\', 'D:\\'],
+      false,
+    );
+
+    expect(hasil.driveRoot).toBe('C:\\, D:\\');
+    expect(hasil.driveRoots).toEqual(['C:\\', 'D:\\']);
+    expect(hasil.pohonRoot.nama).toBe('Semua Drive Terpilih (C:, D:)');
+    expect(hasil.pohonRoot.path).toBe('MULTI_DRIVE::C:\\|D:\\');
+    expect(hasil.pohonRoot.ukuranByte).toBe(11_000);
+    expect(hasil.pohonRoot.anak?.map((item) => item.nama)).toEqual(['D:\\', 'C:\\']);
+    expect(hasil.biangKerok.fileSistem.map((item) => item.path)).toEqual(['C:\\pagefile.sys']);
+    expect(hasil.biangKerok.topAppData.map((item) => item.nama)).toEqual(['App2', 'App1']);
+    expect(hasil.biangKerok.installerDownloads).toHaveLength(1);
+    expect(hasil.biangKerok.appDataDiDriveLain).toBeUndefined();
+    expect(hasil.biangKerok.downloadsDiDriveLain).toBeUndefined();
+  });
+
+  it('pindaiMultiDriveStorage memindai beberapa drive berurutan, menggabungkan progres monotonik, menjaga proteksi lintas-drive, dan mendukung pembatalan', async () => {
+    const rootUji = buatTempDirUji('cleandows-multi-drive-');
+    const driveC = path.join(rootUji, 'DriveC');
+    const driveD = path.join(rootUji, 'DriveD');
+    const driveE = path.join(rootUji, 'DriveE');
+    const envDiC = buatEnvFixture(driveC);
+
+    const byteHiber = tulisFile(path.join(driveC, 'hiberfil.sys'), Buffer.alloc(1024, 1));
+    const byteAppData = tulisFile(
+      path.join(envDiC.localAppData, 'Docker', 'cache.bin'),
+      Buffer.alloc(4096, 2),
+    );
+    const byteInstaller = BATAS_INSTALLER_BESAR_BYTE + 2048;
+    await buatFileUkuranCepat(
+      path.join(envDiC.userProfile, 'Downloads', 'installer.exe'),
+      byteInstaller,
+    );
+    const byteDriveD = tulisFile(path.join(driveD, 'Kuliah', 'rekaman.mp4'), Buffer.alloc(3072, 3));
+    tulisFile(path.join(driveE, 'Arsip', 'cadangan.tar'), Buffer.alloc(2048, 4));
+
+    const daftarProgress: ProgressScan[] = [];
+    const hasilGabungan = await pindaiMultiDriveStorage({
+      driveRoots: [driveC, driveD],
+      daftarDrive: [
+        {
+          huruf: 'C',
+          root: driveC,
+          label: 'OS',
+          totalByte: 200_000_000,
+          terpakaiByte: byteHiber + byteAppData + byteInstaller,
+          bebasByte: 100_000_000,
+        },
+        {
+          huruf: 'D',
+          root: driveD,
+          label: 'Data',
+          totalByte: 200_000_000,
+          terpakaiByte: byteDriveD,
+          bebasByte: 199_000_000,
+        },
+      ],
+      onProgress: (p) => daftarProgress.push(p),
+      pindaiBiangKerok: (opsi) =>
+        pindaiBiangKerokUmum({
+          ...opsi,
+          envPaths: envDiC,
+        }),
+    });
+
+    expect(hasilGabungan.dibatalkan).toBe(false);
+    expect(hasilGabungan.driveRoots).toEqual([driveC, driveD]);
+    expect(hasilGabungan.pohonRoot.ukuranByte).toBe(
+      byteHiber + byteAppData + byteInstaller + byteDriveD,
+    );
+    expect(hasilGabungan.pohonRoot.anak).toHaveLength(2);
+    expect(hasilGabungan.biangKerok.fileSistem.map((f) => f.nama)).toEqual(['hiberfil.sys']);
+    expect(hasilGabungan.biangKerok.topAppData[0]?.nama).toBe('Docker');
+    expect(hasilGabungan.biangKerok.installerDownloads[0]?.nama).toBe('installer.exe');
+    expect(hasilGabungan.biangKerok.appDataDiDriveLain).toBeUndefined();
+    expect(hasilGabungan.biangKerok.downloadsDiDriveLain).toBeUndefined();
+
+    expect(daftarProgress.some((p) => p.labelAktif.startsWith(`[Drive 1/2 - ${driveC}]`))).toBe(true);
+    expect(daftarProgress.some((p) => p.labelAktif.startsWith(`[Drive 2/2 - ${driveD}]`))).toBe(true);
+    const daftarPersen = daftarProgress
+      .map((p) => p.persen)
+      .filter((n): n is number => typeof n === 'number');
+    expect(daftarPersen[daftarPersen.length - 1]).toBe(100);
+    for (let i = 1; i < daftarPersen.length; i += 1) {
+      expect(daftarPersen[i]).toBeGreaterThanOrEqual(daftarPersen[i - 1]);
+    }
+    const progresDrive2 = daftarProgress.filter((p) =>
+      p.labelAktif.startsWith(`[Drive 2/2 - ${driveD}]`),
+    );
+    expect(
+      progresDrive2.every(
+        (p) => (p.terhitungByte ?? 0) >= byteHiber + byteAppData + byteInstaller,
+      ),
+    ).toBe(true);
+
+    // Drive D + Drive E tanpa Drive C tetap memblokir pembacaan AppData/Downloads di C
+    const hasilNonOs = await pindaiMultiDriveStorage({
+      driveRoots: [driveD, driveE],
+      pindaiBiangKerok: (opsi) =>
+        pindaiBiangKerokUmum({
+          ...opsi,
+          envPaths: envDiC,
+        }),
+    });
+    expect(hasilNonOs.biangKerok.fileSistem).toEqual([]);
+    expect(hasilNonOs.biangKerok.topAppData).toEqual([]);
+    expect(hasilNonOs.biangKerok.installerDownloads).toEqual([]);
+    expect(hasilNonOs.biangKerok.appDataDiDriveLain).toBeTruthy();
+    expect(hasilNonOs.biangKerok.downloadsDiDriveLain).toBeTruthy();
+
+    // Pembatalan di tengah drive ke-1 tidak lanjut ke drive ke-2 dan tetap mengembalikan hasil parsial
+    const controllerBatal = new AbortController();
+    const pohonDipanggilUntuk: string[] = [];
+    const hasilBatal = await pindaiMultiDriveStorage({
+      driveRoots: [driveC, driveD],
+      signal: controllerBatal.signal,
+      pindaiPohon: async (opsi) => {
+        pohonDipanggilUntuk.push(opsi.rootPath);
+        controllerBatal.abort();
+        return {
+          nama: opsi.rootPath,
+          path: opsi.rootPath,
+          ukuranByte: 512,
+          apakahFolder: true,
+          aksesDitolak: false,
+          bolehPindahRecycleBin: false,
+          anak: [],
+        };
+      },
+      pindaiBiangKerok: async (): Promise<HasilDetektifStorage['biangKerok']> => ({
+        fileSistem: [],
+        topAppData: [],
+        installerDownloads: [],
+      }),
+    });
+
+    expect(pohonDipanggilUntuk).toEqual([driveC]);
+    expect(hasilBatal.dibatalkan).toBe(true);
+    expect(hasilBatal.pohonRoot.anak).toHaveLength(1);
+    expect(hasilBatal.pohonRoot.ukuranByte).toBe(512);
   });
 });

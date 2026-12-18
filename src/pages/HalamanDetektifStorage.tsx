@@ -2,8 +2,11 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertCircle,
   ArrowLeft,
+  CheckCircle2,
+  CheckSquare,
   ChevronRight,
   Database,
+  File as FileIcon,
   Folder,
   FolderOpen,
   FolderSearch,
@@ -16,8 +19,6 @@ import {
   ShieldAlert,
   Square,
   Trash2,
-  File as FileIcon,
-  CheckCircle2,
 } from 'lucide-react';
 import { formatByte, hitungPersentase } from '@shared/formatUkuran';
 import type {
@@ -134,7 +135,7 @@ export function HalamanDetektifStorage({
   onSelesaiAksi,
 }: HalamanDetektifStorageProps) {
   const [daftarDrive, setDaftarDrive] = useState<InfoDrive[]>([]);
-  const [driveTerpilihRoot, setDriveTerpilihRoot] = useState<string>('C:\\');
+  const [driveTerpilihRoots, setDriveTerpilihRoots] = useState<string[]>([]);
   const [sedangMuatDrive, setSedangMuatDrive] = useState(false);
   const [sedangScan, setSedangScan] = useState(false);
   const [sedangBatal, setSedangBatal] = useState(false);
@@ -155,14 +156,18 @@ export function HalamanDetektifStorage({
       const drives = await window.cleandowsApi.daftarDrive();
       setDaftarDrive(drives);
       if (drives.length > 0) {
-        setDriveTerpilihRoot((sebelumnya) => {
-          const masihAda = drives.some((d) => samakanPathWindows(d.root, sebelumnya));
-          if (masihAda) {
-            return sebelumnya;
+        setDriveTerpilihRoots((sebelumnya) => {
+          const masihAda = drives
+            .filter((d) => sebelumnya.some((root) => samakanPathWindows(d.root, root)))
+            .map((d) => d.root);
+          if (masihAda.length > 0) {
+            return masihAda;
           }
           const driveC = drives.find((d) => d.huruf.toUpperCase() === 'C');
-          return (driveC ?? drives[0]).root;
+          return [(driveC ?? drives[0]).root];
         });
+      } else {
+        setDriveTerpilihRoots([]);
       }
     } catch (err) {
       setPesanError(
@@ -191,20 +196,65 @@ export function HalamanDetektifStorage({
     };
   }, []);
 
-  const driveTerpilih = useMemo(() => {
-    return (
-      daftarDrive.find((d) => samakanPathWindows(d.root, driveTerpilihRoot)) ??
-      daftarDrive[0] ??
-      null
+  const daftarDriveTerpilih = useMemo(() => {
+    return daftarDrive.filter((d) =>
+      driveTerpilihRoots.some((root) => samakanPathWindows(d.root, root)),
     );
-  }, [daftarDrive, driveTerpilihRoot]);
+  }, [daftarDrive, driveTerpilihRoots]);
 
-  const tanganiPindaiDrive = async () => {
+  const semuaDriveTerpilih =
+    daftarDrive.length > 0 && daftarDriveTerpilih.length === daftarDrive.length;
+
+  const totalTerpakaiTerpilihByte = useMemo(
+    () => daftarDriveTerpilih.reduce((akum, d) => akum + d.terpakaiByte, 0),
+    [daftarDriveTerpilih],
+  );
+  const totalBebasTerpilihByte = useMemo(
+    () => daftarDriveTerpilih.reduce((akum, d) => akum + d.bebasByte, 0),
+    [daftarDriveTerpilih],
+  );
+  const totalKapasitasTerpilihByte = useMemo(
+    () => daftarDriveTerpilih.reduce((akum, d) => akum + d.totalByte, 0),
+    [daftarDriveTerpilih],
+  );
+
+  const tanganiToggleDrive = (root: string) => {
     if (sedangScan) {
       return;
     }
+    setDriveTerpilihRoots((sebelumnya) => {
+      const sudahTerpilih = sebelumnya.some((item) => samakanPathWindows(item, root));
+      if (sudahTerpilih) {
+        return sebelumnya.filter((item) => !samakanPathWindows(item, root));
+      }
+      const urutanBaru = daftarDrive
+        .filter(
+          (d) =>
+            samakanPathWindows(d.root, root) ||
+            sebelumnya.some((item) => samakanPathWindows(item, d.root)),
+        )
+        .map((d) => d.root);
+      return urutanBaru.length > 0 ? urutanBaru : [...sebelumnya, root];
+    });
+  };
 
-    const rootTarget = driveTerpilih?.root ?? driveTerpilihRoot;
+  const tanganiToggleSemuaDrive = () => {
+    if (sedangScan || daftarDrive.length === 0) {
+      return;
+    }
+    if (semuaDriveTerpilih) {
+      setDriveTerpilihRoots([]);
+    } else {
+      setDriveTerpilihRoots(daftarDrive.map((d) => d.root));
+    }
+  };
+
+  const tanganiPindaiDrive = async () => {
+    if (sedangScan || daftarDriveTerpilih.length === 0) {
+      return;
+    }
+
+    const daftarRootTarget = daftarDriveTerpilih.map((d) => d.root);
     setSedangScan(true);
     sedangScanRef.current = true;
     setSedangBatal(false);
@@ -212,11 +262,14 @@ export function HalamanDetektifStorage({
     setPesanSukses(null);
     setProgressAktif({
       tahap: 'detektif',
-      labelAktif: `Memindai ${rootTarget}...`,
+      labelAktif:
+        daftarRootTarget.length > 1
+          ? `Memindai ${daftarRootTarget.length} drive terpilih...`
+          : `Memindai ${daftarRootTarget[0]}...`,
     });
 
     try {
-      const hasil = await window.cleandowsApi.scanDetektifStorage(rootTarget);
+      const hasil = await window.cleandowsApi.scanDetektifStorage(daftarRootTarget);
       setHasilScan(hasil);
       setJejakPath([]);
     } catch (err) {
@@ -344,25 +397,42 @@ export function HalamanDetektifStorage({
       : null;
 
   const anakNodeAktif = nodeAktif?.anak ?? [];
-  const persenDrive = driveTerpilih
-    ? hitungPersentase(driveTerpilih.terpakaiByte, driveTerpilih.totalByte)
-    : 0;
   const persenProgress = (() => {
     if (typeof progressAktif?.persen === 'number' && Number.isFinite(progressAktif.persen)) {
       return Math.min(100, Math.max(0, Math.round(progressAktif.persen)));
     }
     if (
       typeof progressAktif?.terhitungByte === 'number' &&
-      driveTerpilih &&
-      driveTerpilih.terpakaiByte > 0
+      totalTerpakaiTerpilihByte > 0
     ) {
       return Math.min(
         92,
-        Math.max(2, Math.round((progressAktif.terhitungByte / driveTerpilih.terpakaiByte) * 92)),
+        Math.max(2, Math.round((progressAktif.terhitungByte / totalTerpakaiTerpilihByte) * 92)),
       );
     }
     return undefined;
   })();
+
+  const labelTombolPindai = sedangScan
+    ? 'Memindai...'
+    : daftarDrive.length > 1 && semuaDriveTerpilih
+      ? 'Pindai Semua Drive'
+      : daftarDriveTerpilih.length > 1
+        ? `Pindai ${daftarDriveTerpilih.length} Drive`
+        : 'Pindai Drive';
+
+  const daftarDriveHasil = hasilScan
+    ? hasilScan.driveRoots?.length
+      ? hasilScan.driveRoots
+      : [hasilScan.driveRoot]
+    : [];
+  const labelDriveHasil =
+    daftarDriveHasil.length > 1
+      ? `Drive ${daftarDriveHasil.join(', ')}`
+      : hasilScan
+        ? `Drive ${hasilScan.driveRoot}`
+        : '';
+  const diRootGabunganMultiDrive = jejakNavigasi.length === 1 && daftarDriveHasil.length > 1;
 
   return (
     <div className="flex h-full flex-col">
@@ -377,38 +447,34 @@ export function HalamanDetektifStorage({
             </div>
 
             <div className="flex flex-wrap items-center gap-2.5">
-              <div className="flex items-center gap-2">
-                <select
-                  aria-label="Pilih drive"
-                  value={driveTerpilih?.root ?? driveTerpilihRoot}
-                  onChange={(e) => setDriveTerpilihRoot(e.target.value)}
-                  disabled={sedangScan || daftarDrive.length === 0}
-                  className="cursor-pointer rounded-xl border border-garis bg-latar px-3 py-2 text-sm font-medium text-utama outline-none transition focus:border-aksen-biru focus-visible:ring-2 focus-visible:ring-aksen-biru disabled:cursor-not-allowed disabled:opacity-60"
-                >
-                  {daftarDrive.length === 0 ? (
-                    <option value="C:\">Drive C:\</option>
-                  ) : (
-                    daftarDrive.map((drive) => (
-                      <option key={drive.root} value={drive.root}>
-                        {drive.huruf}: ({drive.label}), {formatByte(drive.bebasByte)} bebas
-                      </option>
-                    ))
-                  )}
-                </select>
-
+              {daftarDrive.length > 1 && (
                 <button
                   type="button"
-                  onClick={() => void muatDaftarDrive()}
-                  disabled={sedangScan || sedangMuatDrive}
-                  aria-label="Segarkan daftar drive"
-                  className="cursor-pointer rounded-xl border border-garis bg-permukaan-2/70 p-2.5 text-sekunder transition hover:text-utama focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-aksen-biru disabled:cursor-not-allowed disabled:opacity-50"
+                  onClick={tanganiToggleSemuaDrive}
+                  disabled={sedangScan || daftarDrive.length === 0}
+                  className="inline-flex cursor-pointer items-center gap-1.5 rounded-xl border border-garis bg-permukaan-2/70 px-3 py-2 text-xs font-semibold text-utama transition hover:bg-permukaan-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-aksen-biru disabled:cursor-not-allowed disabled:opacity-50"
                 >
-                  <RefreshCw
-                    className={`h-4 w-4 ${sedangMuatDrive ? 'animate-spin' : ''}`}
-                    aria-hidden="true"
-                  />
+                  {semuaDriveTerpilih ? (
+                    <Square className="h-3.5 w-3.5 text-sekunder" aria-hidden="true" />
+                  ) : (
+                    <CheckSquare className="h-3.5 w-3.5 text-aksen-biru" aria-hidden="true" />
+                  )}
+                  {semuaDriveTerpilih ? 'Hapus Pilihan' : 'Pilih Semua'}
                 </button>
-              </div>
+              )}
+
+              <button
+                type="button"
+                onClick={() => void muatDaftarDrive()}
+                disabled={sedangScan || sedangMuatDrive}
+                aria-label="Segarkan daftar drive"
+                className="cursor-pointer rounded-xl border border-garis bg-permukaan-2/70 p-2.5 text-sekunder transition hover:text-utama focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-aksen-biru disabled:cursor-not-allowed disabled:opacity-50"
+              >
+                <RefreshCw
+                  className={`h-4 w-4 ${sedangMuatDrive ? 'animate-spin' : ''}`}
+                  aria-hidden="true"
+                />
+              </button>
 
               {sedangScan && (
                 <button
@@ -425,48 +491,130 @@ export function HalamanDetektifStorage({
               <button
                 type="button"
                 onClick={() => void tanganiPindaiDrive()}
-                disabled={sedangScan}
+                disabled={sedangScan || daftarDriveTerpilih.length === 0}
                 className="inline-flex cursor-pointer items-center gap-2 rounded-xl bg-aksen-biru px-5 py-2 text-sm font-semibold text-white shadow-xs transition hover:opacity-90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-aksen-biru disabled:cursor-not-allowed disabled:opacity-60"
               >
                 <FolderSearch className="h-4 w-4" aria-hidden="true" />
-                {sedangScan ? 'Memindai...' : 'Pindai Drive'}
+                {labelTombolPindai}
               </button>
             </div>
           </div>
 
-          {driveTerpilih && (
-            <div className="mt-4 rounded-xl border border-garis bg-latar/60 p-3.5">
-              <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
-                <div className="flex items-center gap-2 font-medium text-utama">
-                  <HardDrive className="h-4 w-4 text-aksen-biru" aria-hidden="true" />
-                  <span>
-                    Drive {driveTerpilih.huruf}: ({driveTerpilih.label})
-                  </span>
-                </div>
-                <div className="flex flex-wrap items-center gap-3 tabular-nums text-sekunder">
-                  <span>
-                    {formatByte(driveTerpilih.terpakaiByte)} terpakai dari{' '}
-                    {formatByte(driveTerpilih.totalByte)} ({persenDrive}%)
-                  </span>
-                  <span className="inline-flex items-center gap-1 rounded-md bg-permukaan px-2 py-0.5 font-medium text-utama">
-                    <Database className="h-3 w-3 text-aksen-emerald" aria-hidden="true" />
-                    {formatByte(driveTerpilih.bebasByte)} tersedia
-                  </span>
-                </div>
-              </div>
-              <div className="mt-2 h-2 w-full overflow-hidden rounded-full bg-permukaan-2">
-                <div
-                  className={`h-full rounded-full transition-all duration-300 ${
-                    persenDrive >= 85
-                      ? 'bg-aksen-merah'
-                      : persenDrive >= 70
-                        ? 'bg-aksen-amber'
-                        : 'bg-aksen-biru'
-                  }`}
-                  style={{ width: `${persenDrive}%` }}
-                />
-              </div>
+          {sedangMuatDrive && daftarDrive.length === 0 ? (
+            <div className="mt-4 rounded-xl border border-dashed border-garis bg-latar/50 px-4 py-3 text-xs text-sekunder">
+              Memuat daftar drive lokal...
             </div>
+          ) : (
+            daftarDrive.length > 0 && (
+              <div className="mt-4 space-y-2.5">
+                <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="font-medium text-utama tabular-nums">
+                      {daftarDriveTerpilih.length} dari {daftarDrive.length} drive dipilih
+                    </span>
+                    {daftarDriveTerpilih.length === 0 && (
+                      <span className="text-aksen-amber">
+                        Pilih minimal 1 drive untuk memulai pemindaian.
+                      </span>
+                    )}
+                  </div>
+
+                  {daftarDriveTerpilih.length > 0 && (
+                    <div className="flex flex-wrap items-center gap-3 tabular-nums text-sekunder">
+                      <span>
+                        {formatByte(totalTerpakaiTerpilihByte)} terpakai dari{' '}
+                        {formatByte(totalKapasitasTerpilihByte)}
+                      </span>
+                      <span className="inline-flex items-center gap-1 rounded-md bg-latar/70 px-2 py-0.5 font-medium text-utama">
+                        <Database className="h-3 w-3 text-aksen-emerald" aria-hidden="true" />
+                        {formatByte(totalBebasTerpilihByte)} tersedia
+                      </span>
+                    </div>
+                  )}
+                </div>
+
+                <div
+                  className={`grid gap-3 ${
+                    daftarDrive.length > 1 ? 'grid-cols-1 md:grid-cols-2' : 'grid-cols-1'
+                  }`}
+                >
+                  {daftarDrive.map((drive) => {
+                    const terpilih = driveTerpilihRoots.some((root) =>
+                      samakanPathWindows(drive.root, root),
+                    );
+                    const persenDrive = hitungPersentase(drive.terpakaiByte, drive.totalByte);
+
+                    return (
+                      <label
+                        key={drive.root}
+                        className={`block rounded-xl border p-3.5 transition focus-within:ring-2 focus-within:ring-aksen-biru ${
+                          sedangScan ? 'cursor-not-allowed opacity-75' : 'cursor-pointer'
+                        } ${
+                          terpilih
+                            ? 'border-aksen-biru/45 bg-aksen-biru/5'
+                            : 'border-garis bg-latar/60 hover:border-garis/80'
+                        }`}
+                      >
+                        <div className="flex items-start gap-3">
+                          <input
+                            type="checkbox"
+                            checked={terpilih}
+                            onChange={() => tanganiToggleDrive(drive.root)}
+                            disabled={sedangScan}
+                            aria-label={`Pilih Drive ${drive.huruf}: (${drive.label})`}
+                            className="mt-0.5 h-4 w-4 shrink-0 cursor-pointer rounded border-garis accent-aksen-biru disabled:cursor-not-allowed"
+                          />
+
+                          <div className="min-w-0 flex-1">
+                            <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                              <div className="flex items-center gap-2 font-medium text-utama">
+                                <HardDrive
+                                  className={`h-4 w-4 shrink-0 ${
+                                    terpilih ? 'text-aksen-biru' : 'text-sekunder'
+                                  }`}
+                                  aria-hidden="true"
+                                />
+                                <span>
+                                  Drive {drive.huruf}: ({drive.label})
+                                </span>
+                              </div>
+                              <span className="inline-flex items-center gap-1 rounded-md bg-permukaan px-2 py-0.5 font-medium text-utama tabular-nums">
+                                <Database
+                                  className="h-3 w-3 text-aksen-emerald"
+                                  aria-hidden="true"
+                                />
+                                {formatByte(drive.bebasByte)} tersedia
+                              </span>
+                            </div>
+
+                            <div className="mt-1.5 flex items-center justify-between gap-2 text-[11px] tabular-nums text-sekunder">
+                              <span>
+                                {formatByte(drive.terpakaiByte)} terpakai dari{' '}
+                                {formatByte(drive.totalByte)}
+                              </span>
+                              <span className="font-semibold text-utama">{persenDrive}%</span>
+                            </div>
+
+                            <div className="mt-1.5 h-2 w-full overflow-hidden rounded-full bg-permukaan-2">
+                              <div
+                                className={`h-full rounded-full transition-all duration-300 ${
+                                  persenDrive >= 85
+                                    ? 'bg-aksen-merah'
+                                    : persenDrive >= 70
+                                      ? 'bg-aksen-amber'
+                                      : 'bg-aksen-biru'
+                                }`}
+                                style={{ width: `${persenDrive}%` }}
+                              />
+                            </div>
+                          </div>
+                        </div>
+                      </label>
+                    );
+                  })}
+                </div>
+              </div>
+            )
           )}
 
           {sedangScan && progressAktif && (
@@ -498,7 +646,7 @@ export function HalamanDetektifStorage({
 
         {!isAdmin && (
           <div className="flex items-center gap-2.5 rounded-xl border border-aksen-amber/30 bg-aksen-amber/10 px-4 py-2.5 text-xs text-aksen-amber">
-            <ShieldAlert className="h-4 w-4 shrink-0" />
+            <ShieldAlert className="h-4 w-4 shrink-0" aria-hidden="true" />
             <span>
               Mode Normal aktif: beberapa folder sistem terlindungi akan ditandai Akses Ditolak.
             </span>
@@ -507,7 +655,7 @@ export function HalamanDetektifStorage({
 
         {pesanError && (
           <div className="flex items-start gap-3 rounded-2xl border border-aksen-merah/30 bg-aksen-merah/10 p-4 text-sm text-aksen-merah">
-            <AlertCircle className="mt-0.5 h-5 w-5 shrink-0" />
+            <AlertCircle className="mt-0.5 h-5 w-5 shrink-0" aria-hidden="true" />
             <div>
               <p className="font-semibold">Terjadi Kesalahan</p>
               <p className="mt-0.5 text-xs leading-relaxed">{pesanError}</p>
@@ -517,14 +665,14 @@ export function HalamanDetektifStorage({
 
         {pesanSukses && (
           <div className="flex items-center gap-3 rounded-2xl border border-aksen-emerald/35 bg-aksen-emerald/10 px-4 py-3 text-xs font-medium text-aksen-emerald">
-            <CheckCircle2 className="h-4 w-4 shrink-0" />
+            <CheckCircle2 className="h-4 w-4 shrink-0" aria-hidden="true" />
             <span>{pesanSukses}</span>
           </div>
         )}
 
         {hasilScan?.dibatalkan && (
           <div className="flex items-center gap-2.5 rounded-xl border border-aksen-amber/30 bg-aksen-amber/10 px-4 py-3 text-xs text-aksen-amber">
-            <Info className="h-4 w-4 shrink-0" />
+            <Info className="h-4 w-4 shrink-0" aria-hidden="true" />
             <span>
               Pemindaian dihentikan sebelum selesai. Hasil di bawah hanya menampilkan data yang sempat dipindai.
             </span>
@@ -534,13 +682,14 @@ export function HalamanDetektifStorage({
         {!hasilScan && !sedangScan && (
           <div className="flex flex-col items-center justify-center rounded-2xl border border-dashed border-garis bg-permukaan/50 px-6 py-14 text-center">
             <div className="flex h-12 w-12 items-center justify-center rounded-2xl bg-aksen-biru/15 text-aksen-biru">
-              <FolderSearch className="h-6 w-6" />
+              <FolderSearch className="h-6 w-6" aria-hidden="true" />
             </div>
             <h2 className="mt-4 text-base font-semibold text-utama">
               Siap Menelusuri Penyimpanan Drive
             </h2>
             <p className="mt-1.5 max-w-md text-xs leading-relaxed text-sekunder">
-              Pilih drive dan klik <strong>Pindai Drive</strong> untuk melihat file sistem besar, folder AppData terbesar, installer di Downloads, serta peta pohon folder.
+              Pilih satu atau beberapa drive yang ingin dipindai, lalu klik{' '}
+              <strong>{labelTombolPindai}</strong> untuk melihat file sistem besar, folder AppData terbesar, installer di Downloads, serta peta pohon folder.
             </p>
           </div>
         )}
@@ -551,7 +700,7 @@ export function HalamanDetektifStorage({
               <div>
                 <h2 className="font-judul text-base font-bold text-utama">Biang Kerok Umum</h2>
                 <p className="font-judul text-xs text-sekunder">
-                  Ringkasan lokasi penumpuk kapasitas pada Drive {hasilScan.driveRoot}.
+                  Ringkasan lokasi penumpuk kapasitas pada {labelDriveHasil}.
                 </p>
               </div>
 
@@ -569,43 +718,49 @@ export function HalamanDetektifStorage({
                     </span>
                   </div>
 
-                  <div className="space-y-2.5">
-                    {hasilScan.biangKerok.fileSistem.map((item) => (
-                      <div
-                        key={item.path}
-                        className="rounded-xl border border-garis bg-latar/50 p-3"
-                      >
-                        <div className="flex items-start justify-between gap-2">
-                          <div className="min-w-0">
-                            <p className="truncate text-xs font-semibold text-utama">
-                              {item.nama}
-                            </p>
-                            <p className="truncate font-mono text-[10px] text-sekunder">
-                              {item.path}
-                            </p>
-                          </div>
+                  {hasilScan.biangKerok.fileSistem.length === 0 ? (
+                    <p className="rounded-xl border border-dashed border-garis p-4 text-center text-xs text-sekunder">
+                      Tidak ada file sistem besar Windows yang terdeteksi pada {labelDriveHasil}.
+                    </p>
+                  ) : (
+                    <div className="space-y-2.5">
+                      {hasilScan.biangKerok.fileSistem.map((item) => (
+                        <div
+                          key={item.path}
+                          className="rounded-xl border border-garis bg-latar/50 p-3"
+                        >
+                          <div className="flex items-start justify-between gap-2">
+                            <div className="min-w-0">
+                              <p className="truncate text-xs font-semibold text-utama">
+                                {item.nama}
+                              </p>
+                              <p className="truncate font-mono text-[10px] text-sekunder">
+                                {item.path}
+                              </p>
+                            </div>
 
-                          {item.aksesDitolak ? (
-                            <span className="inline-flex shrink-0 items-center gap-1 rounded-full bg-aksen-amber/15 px-2 py-0.5 text-[11px] font-medium text-aksen-amber">
-                              <Lock className="h-3 w-3" />
-                              Akses Ditolak / Perlu Mode Admin
-                            </span>
-                          ) : !item.tersedia ? (
-                            <span className="shrink-0 rounded-full bg-permukaan-2 px-2 py-0.5 text-[11px] text-sekunder">
-                              Tidak ada
-                            </span>
-                          ) : (
-                            <span className="shrink-0 text-xs font-bold text-utama">
-                              {formatByte(item.ukuranByte)}
-                            </span>
-                          )}
+                            {item.aksesDitolak ? (
+                              <span className="inline-flex shrink-0 items-center gap-1 rounded-full bg-aksen-amber/15 px-2 py-0.5 text-[11px] font-medium text-aksen-amber">
+                                <Lock className="h-3 w-3" aria-hidden="true" />
+                                Akses Ditolak / Perlu Mode Admin
+                              </span>
+                            ) : !item.tersedia ? (
+                              <span className="shrink-0 rounded-full bg-permukaan-2 px-2 py-0.5 text-[11px] text-sekunder">
+                                Tidak ada
+                              </span>
+                            ) : (
+                              <span className="shrink-0 text-xs font-bold text-utama">
+                                {formatByte(item.ukuranByte)}
+                              </span>
+                            )}
+                          </div>
+                          <p className="mt-1.5 text-[11px] leading-relaxed text-sekunder">
+                            {item.penjelasan}
+                          </p>
                         </div>
-                        <p className="mt-1.5 text-[11px] leading-relaxed text-sekunder">
-                          {item.penjelasan}
-                        </p>
-                      </div>
-                    ))}
-                  </div>
+                      ))}
+                    </div>
+                  )}
                 </div>
 
                 <div className="rounded-2xl border border-garis bg-permukaan p-4 shadow-xs">
@@ -624,7 +779,7 @@ export function HalamanDetektifStorage({
                   {hasilScan.biangKerok.topAppData.length === 0 ? (
                     <p className="rounded-xl border border-dashed border-garis p-4 text-center text-xs text-sekunder">
                       {hasilScan.biangKerok.appDataDiDriveLain
-                        ? `Folder AppData berada di Drive ${hasilScan.biangKerok.appDataDiDriveLain}, tidak dipindai saat memilih Drive ${hasilScan.driveRoot}.`
+                        ? `Folder AppData berada di Drive ${hasilScan.biangKerok.appDataDiDriveLain}, tidak dipindai saat memilih ${labelDriveHasil}.`
                         : 'Tidak ada folder AppData besar yang terdeteksi.'}
                     </p>
                   ) : (
@@ -645,7 +800,7 @@ export function HalamanDetektifStorage({
                             </div>
                             {item.aksesDitolak ? (
                               <span className="inline-flex shrink-0 items-center gap-1 text-[11px] font-medium text-aksen-amber">
-                                <Lock className="h-3 w-3" />
+                                <Lock className="h-3 w-3" aria-hidden="true" />
                                 Akses Ditolak / Perlu Mode Admin
                               </span>
                             ) : (
@@ -686,7 +841,7 @@ export function HalamanDetektifStorage({
                   {hasilScan.biangKerok.installerDownloads.length === 0 ? (
                     <p className="rounded-xl border border-dashed border-garis p-4 text-center text-xs text-sekunder">
                       {hasilScan.biangKerok.downloadsDiDriveLain
-                        ? `Folder Downloads berada di Drive ${hasilScan.biangKerok.downloadsDiDriveLain}, tidak dipindai saat memilih Drive ${hasilScan.driveRoot}.`
+                        ? `Folder Downloads berada di Drive ${hasilScan.biangKerok.downloadsDiDriveLain}, tidak dipindai saat memilih ${labelDriveHasil}.`
                         : 'Tidak ada installer atau arsip besar di folder Downloads.'}
                     </p>
                   ) : (
@@ -779,7 +934,9 @@ export function HalamanDetektifStorage({
                       const adalahTerakhir = indeks === jejakNavigasi.length - 1;
                       return (
                         <div key={crumb.path} className="flex items-center gap-1">
-                          {indeks > 0 && <ChevronRight className="h-3.5 w-3.5 text-sekunder" />}
+                          {indeks > 0 && (
+                            <ChevronRight className="h-3.5 w-3.5 text-sekunder" aria-hidden="true" />
+                          )}
                           <button
                             type="button"
                             onClick={() =>
@@ -801,7 +958,8 @@ export function HalamanDetektifStorage({
                   </nav>
 
                   <span className="shrink-0 font-semibold text-utama">
-                    Total folder ini: {formatByte(nodeAktif.ukuranByte)}
+                    {diRootGabunganMultiDrive ? 'Total gabungan:' : 'Total folder ini:'}{' '}
+                    {formatByte(nodeAktif.ukuranByte)}
                   </span>
                 </div>
 
@@ -813,6 +971,7 @@ export function HalamanDetektifStorage({
                   ) : (
                     anakNodeAktif.map((item) => {
                       const bisaDrillDown = item.apakahFolder && !item.aksesDitolak;
+                      const adalahRootDrive = /^[a-zA-Z]:\\$/i.test(item.path);
                       const persenTerhadapInduk = hitungPersentase(
                         item.ukuranByte,
                         nodeAktif.ukuranByte,
@@ -835,11 +994,13 @@ export function HalamanDetektifStorage({
                                 }`}
                               >
                                 {item.aksesDitolak ? (
-                                  <Lock className="h-4 w-4" />
+                                  <Lock className="h-4 w-4" aria-hidden="true" />
+                                ) : adalahRootDrive ? (
+                                  <HardDrive className="h-4 w-4" aria-hidden="true" />
                                 ) : item.apakahFolder ? (
-                                  <Folder className="h-4 w-4" />
+                                  <Folder className="h-4 w-4" aria-hidden="true" />
                                 ) : (
-                                  <FileIcon className="h-4 w-4" />
+                                  <FileIcon className="h-4 w-4" aria-hidden="true" />
                                 )}
                               </div>
 
@@ -863,7 +1024,7 @@ export function HalamanDetektifStorage({
 
                                   {item.aksesDitolak && (
                                     <span className="inline-flex items-center gap-1 rounded-full bg-aksen-amber/15 px-2 py-0.5 text-[11px] font-medium text-aksen-amber">
-                                      <Lock className="h-3 w-3" />
+                                      <Lock className="h-3 w-3" aria-hidden="true" />
                                       Akses Ditolak / Perlu Mode Admin
                                     </span>
                                   )}

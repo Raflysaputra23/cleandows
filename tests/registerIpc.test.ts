@@ -330,6 +330,142 @@ describe('registerIpc', () => {
     });
   });
 
+  it('detektif:scan menerima array drive valid secara berurutan, menduplikasi-cek drive, dan menggabungkan hasil', async () => {
+    const urutan: string[] = [];
+    const { deps, send, invoke } = buatHarnessIpc({
+      daftarDriveLokal: vi.fn(async () => [
+        {
+          huruf: 'C',
+          root: 'C:\\',
+          label: 'Windows',
+          totalByte: 500_000,
+          terpakaiByte: 200_000,
+          bebasByte: 300_000,
+        },
+        {
+          huruf: 'D',
+          root: 'D:\\',
+          label: 'Data',
+          totalByte: 1_000_000,
+          terpakaiByte: 600_000,
+          bebasByte: 400_000,
+        },
+      ]),
+      pindaiPohonStorage: vi.fn(async (opsi) => {
+        urutan.push(`pohon:${opsi.rootPath}`);
+        opsi.onProgress?.({
+          tahap: 'pohon-storage',
+          labelAktif: `${opsi.rootPath}Folder`,
+          persen: 50,
+          terhitungByte: 1000,
+        });
+        return {
+          nama: opsi.rootPath,
+          path: opsi.rootPath,
+          ukuranByte: opsi.rootPath === 'D:\\' ? 4000 : 2000,
+          apakahFolder: true,
+          aksesDitolak: false,
+          bolehPindahRecycleBin: false,
+          anak: [],
+        };
+      }),
+      pindaiBiangKerokUmum: vi.fn(async (opsi) => {
+        urutan.push(`biang:${opsi.driveRoot}`);
+        return { fileSistem: [], topAppData: [], installerDownloads: [] };
+      }),
+    });
+
+    const hasil = await invoke(CHANNEL_IPC.scanDetektifStorage, ['c:/', 'D:\\', 'C:\\']);
+    expect(urutan).toEqual(['pohon:C:\\', 'biang:C:\\', 'pohon:D:\\', 'biang:D:\\']);
+    expect(deps.pindaiPohonStorage).toHaveBeenCalledTimes(2);
+    expect(hasil).toMatchObject({
+      driveRoot: 'C:\\, D:\\',
+      driveRoots: ['C:\\', 'D:\\'],
+      dibatalkan: false,
+      pohonRoot: {
+        nama: 'Semua Drive Terpilih (C:, D:)',
+        ukuranByte: 6000,
+      },
+    });
+    expect(send).toHaveBeenCalledWith(
+      CHANNEL_IPC.progressScan,
+      expect.objectContaining({
+        scope: 'detektif',
+      }),
+    );
+  });
+
+  it('detektif:scan menolak array drive kosong, sparse array, atau elemen tidak valid tanpa memanggil service', async () => {
+    const { deps, invoke } = buatHarnessIpc();
+    const arraySparse: unknown[] = [];
+    arraySparse[1] = 'C:\\';
+
+    const daftarPayloadIlegal: unknown[] = [
+      [],
+      arraySparse,
+      ['C:\\', '\\\\server\\share'],
+      ['C:\\', 'D:\\Sub'],
+      [null],
+      {},
+    ];
+
+    for (const payload of daftarPayloadIlegal) {
+      await expect(invoke(CHANNEL_IPC.scanDetektifStorage, payload)).rejects.toThrow();
+    }
+
+    expect(deps.pindaiPohonStorage).not.toHaveBeenCalled();
+    expect(deps.pindaiBiangKerokUmum).not.toHaveBeenCalled();
+  });
+
+  it('app:batalkanOperasi membatalkan detektif:scan multi-drive sebelum drive kedua dimulai', async () => {
+    let selesaikanDrivePertama: (() => void) | undefined;
+    const driveDipindai: string[] = [];
+
+    const { invoke } = buatHarnessIpc({
+      pindaiPohonStorage: vi.fn((opsi) => {
+        driveDipindai.push(opsi.rootPath);
+        if (opsi.rootPath === 'C:\\') {
+          return new Promise<HasilDetektifStorage['pohonRoot']>((resolve) => {
+            selesaikanDrivePertama = () =>
+              resolve({
+                nama: 'C:\\',
+                path: 'C:\\',
+                ukuranByte: 1024,
+                apakahFolder: true,
+                aksesDitolak: false,
+                bolehPindahRecycleBin: false,
+                anak: [],
+              });
+          });
+        }
+        return Promise.resolve({
+          nama: opsi.rootPath,
+          path: opsi.rootPath,
+          ukuranByte: 2048,
+          apakahFolder: true,
+          aksesDitolak: false,
+          bolehPindahRecycleBin: false,
+          anak: [],
+        });
+      }),
+    });
+
+    const janjiScan = invoke(CHANNEL_IPC.scanDetektifStorage, ['C:\\', 'D:\\']);
+    await vi.waitFor(() => expect(selesaikanDrivePertama).toBeDefined());
+
+    await invoke(CHANNEL_IPC.batalkanOperasi, 'detektif');
+    selesaikanDrivePertama?.();
+
+    const hasil = await janjiScan;
+    expect(driveDipindai).toEqual(['C:\\']);
+    expect(hasil).toMatchObject({
+      dibatalkan: true,
+      pohonRoot: {
+        ukuranByte: 1024,
+      },
+    });
+  });
+
   it('ram:tutupAplikasi menolak pids kosong/negatif/desimal/sparse/tak aman/non-array atau mode tidak valid', async () => {
     const { deps, invoke } = buatHarnessIpc();
 
