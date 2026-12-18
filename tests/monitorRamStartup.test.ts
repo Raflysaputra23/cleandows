@@ -200,6 +200,7 @@ describe('monitorRamStartup', () => {
     const tolakSession0 = await tutupAplikasiAman({
       pids: [888],
       mode: 'paksa',
+      selfPids: new Set([100]),
       deps: { runner: runnerSession0 },
     });
     expect(tolakSession0.status).toBe('ditolak');
@@ -213,6 +214,7 @@ describe('monitorRamStartup', () => {
     const tolakBlocklist = await tutupAplikasiAman({
       pids: [999],
       mode: 'halus',
+      selfPids: new Set([100]),
       deps: { runner: runnerBlocklist },
     });
     expect(tolakBlocklist.status).toBe('ditolak');
@@ -229,6 +231,7 @@ describe('monitorRamStartup', () => {
     const tolakCampuran = await tutupAplikasiAman({
       pids: [5001, 999],
       mode: 'halus',
+      selfPids: new Set([100]),
       deps: { runner: runnerCampuran },
     });
     expect(tolakCampuran.status).toBe('ditolak');
@@ -243,6 +246,7 @@ describe('monitorRamStartup', () => {
       pids: [5001],
       mode: 'paksa',
       namaAplikasiDiharapkan: 'chrome',
+      selfPids: new Set([100]),
       deps: { runner: runnerPidReuse },
     });
     expect(tolakPidReuse.status).toBe('ditolak');
@@ -268,6 +272,7 @@ describe('monitorRamStartup', () => {
     const hasil = await tutupAplikasiAman({
       pids: [5001, 5002],
       mode: 'halus',
+      selfPids: new Set([100]),
       deps: { runner: runnerDitolakPs },
     });
 
@@ -347,6 +352,7 @@ describe('monitorRamStartup', () => {
       pids: [5003],
       mode: 'paksa',
       namaAplikasiDiharapkan: 'mumuplayer',
+      selfPids: new Set([100]),
       deps: { runner: runnerPerluAdmin },
     });
     expect(hasilPerluAdmin.status).toBe('gagal');
@@ -368,6 +374,7 @@ describe('monitorRamStartup', () => {
       pids: [5004],
       mode: 'paksa',
       namaAplikasiDiharapkan: 'mumuplayer',
+      selfPids: new Set([100]),
       deps: { runner: runnerMasihAktifPaksa },
     });
     expect(hasilMasihAktifPaksa.status).toBe('masihAktif');
@@ -386,6 +393,7 @@ describe('monitorRamStartup', () => {
     const hasil = await tutupAplikasiAman({
       pids: [5002],
       mode: 'paksa',
+      selfPids: new Set([100]),
       deps: { runner: runnerGagal },
     });
 
