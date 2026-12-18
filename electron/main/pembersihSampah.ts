@@ -552,15 +552,16 @@ async function prosesSatuKategori(opsi: {
 
     const statistik = await bersihkanDaftarPathAman(opsi);
     if (opsi.signal?.aborted) {
+      const pesanErrorBatal = statistik.error
+        ? gabungPesanError(pesanErrorPs, statistik.error)
+        : pesanErrorPs;
       return {
         id: definisi.id,
         nama: definisi.nama,
         berhasilByte: statistik.berhasilByte,
         jumlahDihapus: statistik.jumlahDihapus,
         jumlahDilewati: statistik.jumlahDilewati,
-        ...(pesanErrorPs || statistik.error
-          ? { error: gabungPesanError(pesanErrorPs, statistik.error ?? '') }
-          : {}),
+        ...(pesanErrorBatal ? { error: pesanErrorBatal } : {}),
       };
     }
 

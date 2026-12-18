@@ -29,6 +29,8 @@ export function ModalKonfirmasi({
   onBatal,
 }: ModalKonfirmasiProps) {
   const kontainerDialogRef = useRef<HTMLDivElement | null>(null);
+  const tombolBatalRef = useRef<HTMLButtonElement | null>(null);
+  const tombolKonfirmasiRef = useRef<HTMLButtonElement | null>(null);
   const fokusSebelumnyaRef = useRef<HTMLElement | null>(null);
   const onBatalRef = useRef(onBatal);
   const sedangMemprosesRef = useRef(sedangMemproses);
@@ -55,8 +57,8 @@ export function ModalKonfirmasi({
       );
     };
 
-    const targetAwal = daftarFokusabel();
-    targetAwal[targetAwal.length - 1]?.focus();
+    const targetAwal = bahaya ? tombolBatalRef.current : tombolKonfirmasiRef.current;
+    (targetAwal ?? daftarFokusabel()[0])?.focus();
 
     const tanganiTombol = (event: KeyboardEvent) => {
       if (event.key === 'Escape' && !sedangMemprosesRef.current) {
@@ -95,6 +97,21 @@ export function ModalKonfirmasi({
       fokusSebelumnyaRef.current?.focus();
     };
   }, [terbuka]);
+
+  // Pulihkan fokus aman ke dalam dialog setelah transisi tombol dari disabled kembali aktif
+  useEffect(() => {
+    if (!terbuka || sedangMemproses) {
+      return;
+    }
+    if (
+      document.activeElement &&
+      kontainerDialogRef.current?.contains(document.activeElement)
+    ) {
+      return;
+    }
+    const targetAman = bahaya ? tombolBatalRef.current : tombolKonfirmasiRef.current;
+    targetAman?.focus();
+  }, [terbuka, sedangMemproses, bahaya]);
 
   if (!terbuka) {
     return null;
@@ -168,6 +185,7 @@ export function ModalKonfirmasi({
 
         <div className="mt-6 flex items-center justify-end gap-3">
           <button
+            ref={tombolBatalRef}
             type="button"
             onClick={onBatal}
             disabled={sedangMemproses}
@@ -176,6 +194,7 @@ export function ModalKonfirmasi({
             {labelBatal}
           </button>
           <button
+            ref={tombolKonfirmasiRef}
             type="button"
             onClick={onKonfirmasi}
             disabled={sedangMemproses}

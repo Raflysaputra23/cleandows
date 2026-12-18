@@ -99,9 +99,7 @@ export function HalamanRamStartup({
     } finally {
       if (urutanSaatIni === urutanFetchRamRef.current) {
         sedangFetchRamRef.current = false;
-        if (tampilkanSpinner) {
-          setSedangMuatRam(false);
-        }
+        setSedangMuatRam(false);
       }
     }
   }, []);
@@ -222,8 +220,9 @@ export function HalamanRamStartup({
       );
 
       if (hasil.status === 'masihAktif' && target.mode === 'halus') {
+        const urutanSaatIni = ++urutanFetchRamRef.current;
+        sedangFetchRamRef.current = true;
         try {
-          const urutanSaatIni = ++urutanFetchRamRef.current;
           const snapshot = await window.cleandowsApi.ambilSnapshotRam();
           if (urutanSaatIni === urutanFetchRamRef.current) {
             setInfoRam(snapshot.infoRam);
@@ -251,6 +250,11 @@ export function HalamanRamStartup({
             ...target,
             mode: 'paksa',
           });
+        } finally {
+          if (urutanSaatIni === urutanFetchRamRef.current) {
+            sedangFetchRamRef.current = false;
+            setSedangMuatRam(false);
+          }
         }
         return;
       }
@@ -306,6 +310,7 @@ export function HalamanRamStartup({
       }
 
       urutanFetchStartupRef.current += 1;
+      setSedangMuatStartup(false);
       setDaftarStartup((sebelumnya) =>
         sebelumnya.map((entri) =>
           entri.id === item.id ? { ...entri, aktif: statusBaru } : entri,
