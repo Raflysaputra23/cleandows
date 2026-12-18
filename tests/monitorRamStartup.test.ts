@@ -218,6 +218,56 @@ describe('monitorRamStartup', () => {
     expect(tolakBlocklist.status).toBe('ditolak');
     expect(runnerBlocklist).toHaveBeenCalledTimes(1);
     expect(decodeCommand(runnerBlocklist.mock.calls[0][1])).not.toContain('CloseMainWindow');
+
+    const runnerCampuran = vi.fn<ExecFileRunner>().mockResolvedValue({
+      stdout: JSON.stringify([
+        { Id: 5001, ProcessName: 'notepad', SessionId: 1 },
+        { Id: 999, ProcessName: 'svchost', SessionId: 0 },
+      ]),
+      stderr: '',
+    });
+    const tolakCampuran = await tutupAplikasiAman({
+      pids: [5001, 999],
+      mode: 'halus',
+      deps: { runner: runnerCampuran },
+    });
+    expect(tolakCampuran.status).toBe('ditolak');
+    expect(runnerCampuran).toHaveBeenCalledTimes(1);
+    expect(decodeCommand(runnerCampuran.mock.calls[0][1])).not.toContain('CloseMainWindow');
+  });
+
+  it('memvalidasi seluruh amanProcs dan guard fail-closed sebelum CloseMainWindow pada mode halus', async () => {
+    const runnerDitolakPs = vi
+      .fn<ExecFileRunner>()
+      .mockResolvedValueOnce({
+        stdout: JSON.stringify([
+          { Id: 5001, ProcessName: 'notepad', SessionId: 1 },
+          { Id: 5002, ProcessName: 'calc', SessionId: 1 },
+        ]),
+        stderr: '',
+      })
+      .mockResolvedValueOnce({
+        stdout: 'ditolak',
+        stderr: '',
+      });
+
+    const hasil = await tutupAplikasiAman({
+      pids: [5001, 5002],
+      mode: 'halus',
+      deps: { runner: runnerDitolakPs },
+    });
+
+    expect(hasil.status).toBe('ditolak');
+    const skripAksi = decodeCommand(runnerDitolakPs.mock.calls[1][1]);
+    expect(skripAksi).toContain('$null -eq $p.SessionId');
+    expect(skripAksi).toContain('$p.SessionId -isnot [int]');
+    expect(skripAksi).toContain('IsNullOrWhiteSpace($p.ProcessName)');
+    expect(skripAksi).toContain('$amanProcs += $p');
+    const posisiSimpanAman = skripAksi.indexOf('$amanProcs += $p');
+    const posisiTutup = skripAksi.indexOf('CloseMainWindow()');
+    expect(posisiSimpanAman).toBeGreaterThan(-1);
+    expect(posisiTutup).toBeGreaterThan(posisiSimpanAman);
+    expect(skripAksi.indexOf('foreach ($p in $amanProcs)')).toBeGreaterThan(posisiSimpanAman);
   });
 
   it('menangani tutupAplikasiAman mode halus dan mode paksa dengan aman', async () => {

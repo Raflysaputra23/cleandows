@@ -342,11 +342,28 @@ export async function tutupAplikasiAman(opsi: {
     entriHarapan.push(`'${pid}' = ${ekspresiDecodeBase64Ps(normalisasiNamaProses(nama))}`);
   }
 
-  // Cocokkan ulang nama proses, SessionId, dan blocklist untuk mencegah salah tutup akibat PID reuse
-  const guardAwal = [
+  // Cocokkan ulang semua target sebelum mengirim sinyal tutup agar PID reuse atau metadata null tidak lolos sebagian
+  const blokValidasiAman = [
     `$targetIds = @(${targetPids.join(', ')})`,
     `$namaHarapan = @{ ${entriHarapan.join('; ')} }`,
     `$blocklist = ${bangunLiteralBlocklistPs()}`,
+    '$amanProcs = @()',
+    'foreach ($id in $targetIds) {',
+    '  if (-not $namaHarapan.ContainsKey([string]$id)) { continue }',
+    '  $p = Get-Process -Id $id -ErrorAction SilentlyContinue',
+    '  if ($null -ne $p) {',
+    '    if ($p.Id -le 4 -or $null -eq $p.SessionId -or $p.SessionId -isnot [int] -or $p.SessionId -eq 0 -or [string]::IsNullOrWhiteSpace($p.ProcessName)) {',
+    "      'ditolak'",
+    '      exit 0',
+    '    }',
+    '    $namaNormal = $p.ProcessName.ToLowerInvariant()',
+    '    if ($blocklist -contains $namaNormal -or $namaNormal -ne $namaHarapan[[string]$id]) {',
+    "      'ditolak'",
+    '      exit 0',
+    '    }',
+    '    $amanProcs += $p',
+    '  }',
+    '}',
   ];
 
   const tungguMs = Number.isFinite(opsi.tungguMs)
@@ -356,21 +373,12 @@ export async function tutupAplikasiAman(opsi: {
   const skripAksi =
     opsi.mode === 'halus'
       ? [
-          ...guardAwal,
+          ...blokValidasiAman,
           `$batas = [DateTime]::UtcNow.AddMilliseconds(${tungguMs})`,
           '$cekIds = @()',
-          'foreach ($id in $targetIds) {',
-          '  if (-not $namaHarapan.ContainsKey([string]$id)) { continue }',
-          '  $p = Get-Process -Id $id -ErrorAction SilentlyContinue',
-          '  if ($null -ne $p) {',
-          '    $namaNormal = $p.ProcessName.ToLowerInvariant()',
-          '    if ($p.Id -le 4 -or $p.SessionId -eq 0 -or $blocklist -contains $namaNormal -or $namaNormal -ne $namaHarapan[[string]$id]) {',
-          "      'ditolak'",
-          '      exit 0',
-          '    }',
-          '    try { $null = $p.CloseMainWindow() } catch {}',
-          '    $cekIds += $id',
-          '  }',
+          'foreach ($p in $amanProcs) {',
+          '  try { $null = $p.CloseMainWindow() } catch {}',
+          '  $cekIds += $p.Id',
           '}',
           '$masihHidup = $false',
           'if ($cekIds.Count -gt 0) {',
@@ -388,21 +396,9 @@ export async function tutupAplikasiAman(opsi: {
           "if ($masihHidup) { 'masihAktif' } else { 'ditutup' }",
         ].join('\n')
       : [
-          ...guardAwal,
-          '$amanIds = @()',
-          'foreach ($id in $targetIds) {',
-          '  if (-not $namaHarapan.ContainsKey([string]$id)) { continue }',
-          '  $p = Get-Process -Id $id -ErrorAction SilentlyContinue',
-          '  if ($null -ne $p) {',
-          '    $namaNormal = $p.ProcessName.ToLowerInvariant()',
-          '    if ($p.Id -le 4 -or $p.SessionId -eq 0 -or $blocklist -contains $namaNormal -or $namaNormal -ne $namaHarapan[[string]$id]) {',
-          "      'ditolak'",
-          '      exit 0',
-          '    }',
-          '    $amanIds += $id',
-          '  }',
-          '}',
-          'if ($amanIds.Count -gt 0) {',
+          ...blokValidasiAman,
+          'if ($amanProcs.Count -gt 0) {',
+          '  $amanIds = @($amanProcs | ForEach-Object { $_.Id })',
           '  Stop-Process -Id $amanIds -Force -ErrorAction Stop',
           '}',
           "'ditutup'",
