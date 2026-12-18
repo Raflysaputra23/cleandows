@@ -1,0 +1,530 @@
+import fs from 'node:fs';
+import path from 'node:path';
+import type {
+  HasilBersihKategori,
+  KategoriSampahId,
+  ProgressScan,
+  RingkasanBersihSampah,
+} from '../../shared/types';
+import { jalankanPowershellTeks, type ExecFileRunner } from './jembatanWindows';
+import { bangunKatalogSampah, type DefinisiTargetKategori } from './katalogSampah';
+import {
+  ambilEnvPathsWindows,
+  apakahDiDalamDirektoriAplikasi,
+  apakahPathTerlarang,
+  apakahTautanAtauReparse,
+  validasiPathDiDalamRoot,
+  type EnvPaths,
+} from './penjagaKeamananPath';
+
+export const GRACE_PERIOD_TEMP_MS = 5 * 60 * 1000;
+
+export interface PembersihDeps {
+  runner?: ExecFileRunner;
+  lstat?: typeof fs.promises.lstat;
+  readdir?: typeof fs.promises.readdir;
+  hapusFile?: (filePath: string) => Promise<void>;
+  hapusFolderKosong?: (dirPath: string) => Promise<void>;
+}
+
+interface FrameFolder {
+  pathDir: string;
+  sudahEkspansi: boolean;
+}
+
+interface StatistikBersihFolder {
+  berhasilByte: number;
+  jumlahDihapus: number;
+  jumlahDilewati: number;
+}
+
+const KATEGORI_GRACE_PERIOD = new Set<KategoriSampahId>(['user-temp', 'win-temp']);
+const KODE_ERROR_TERKUNCI = new Set(['EBUSY', 'EPERM', 'EACCES']);
+
+const SKRIP_RECYCLE_BIN = 'Clear-RecycleBin -Force -ErrorAction SilentlyContinue';
+const SKRIP_DELIVERY_OPTIMIZATION =
+  'Delete-DeliveryOptimizationCache -Force -ErrorAction SilentlyContinue';
+const SKRIP_STATUS_WUAUSERV =
+  '$s = Get-Service -Name wuauserv -ErrorAction SilentlyContinue; if ($s) { $s.Status.ToString() }';
+const SKRIP_STOP_WUAUSERV = 'Stop-Service -Name wuauserv -Force -ErrorAction Stop';
+const SKRIP_START_WUAUSERV = 'Start-Service -Name wuauserv -ErrorAction Stop';
+
+function ambilKodeError(err: unknown): string | undefined {
+  if (typeof err === 'object' && err !== null && 'code' in err) {
+    const kode = (err as { code?: unknown }).code;
+    return typeof kode === 'string' ? kode : undefined;
+  }
+  return undefined;
+}
+
+function apakahErrorTerkunci(err: unknown): boolean {
+  const kode = ambilKodeError(err);
+  return kode !== undefined && KODE_ERROR_TERKUNCI.has(kode);
+}
+
+function formatPesanError(err: unknown): string {
+  return err instanceof Error ? err.message : String(err);
+}
+
+function deduplikasiKategoriIds(kategoriIds: KategoriSampahId[]): KategoriSampahId[] {
+  const sudahAda = new Set<string>();
+  const hasil: KategoriSampahId[] = [];
+
+  for (const id of kategoriIds) {
+    if (sudahAda.has(id)) {
+      continue;
+    }
+    sudahAda.add(id);
+    hasil.push(id);
+  }
+
+  return hasil;
+}
+
+async function bersihkanDaftarPathAman(opsi: {
+  definisi: DefinisiTargetKategori;
+  envPaths: EnvPaths;
+  execPath: string;
+  sekarangMs: number;
+  signal?: AbortSignal;
+  deps?: PembersihDeps;
+}): Promise<StatistikBersihFolder> {
+  const lstatFn = opsi.deps?.lstat ?? fs.promises.lstat;
+  const readdirFn = opsi.deps?.readdir ?? fs.promises.readdir;
+  const hapusFileFn = opsi.deps?.hapusFile ?? fs.promises.unlink;
+  const hapusFolderKosongFn = opsi.deps?.hapusFolderKosong ?? fs.promises.rmdir;
+
+  const hanyaPolaFile = opsi.definisi.jenis === 'pola-file';
+  const berlakuGracePeriod = KATEGORI_GRACE_PERIOD.has(opsi.definisi.id);
+
+  let berhasilByte = 0;
+  let jumlahDihapus = 0;
+  let jumlahDilewati = 0;
+
+  for (const rootPath of opsi.definisi.daftarPath) {
+    if (opsi.signal?.aborted) {
+      break;
+    }
+
+    if (
+      apakahPathTerlarang(rootPath, opsi.envPaths) ||
+      apakahDiDalamDirektoriAplikasi(rootPath, opsi.execPath)
+    ) {
+      continue;
+    }
+
+    try {
+      if (await apakahTautanAtauReparse(rootPath, { lstat: lstatFn })) {
+        continue;
+      }
+      const statsRoot = await lstatFn(path.win32.resolve(rootPath));
+      if (!statsRoot.isDirectory()) {
+        continue;
+      }
+    } catch {
+      continue;
+    }
+
+    // Traversal post-order iteratif agar subfolder kosong terhapus tanpa pernah menghapus folder root
+    const tumpukan: FrameFolder[] = [{ pathDir: rootPath, sudahEkspansi: false }];
+
+    while (tumpukan.length > 0) {
+      if (opsi.signal?.aborted) {
+        break;
+      }
+
+      const frame = tumpukan.pop();
+      if (!frame) {
+        continue;
+      }
+
+      if (frame.sudahEkspansi) {
+        if (
+          !validasiPathDiDalamRoot(rootPath, frame.pathDir) ||
+          apakahPathTerlarang(frame.pathDir, opsi.envPaths) ||
+          apakahDiDalamDirektoriAplikasi(frame.pathDir, opsi.execPath)
+        ) {
+          continue;
+        }
+        try {
+          if (await apakahTautanAtauReparse(frame.pathDir, { lstat: lstatFn })) {
+            continue;
+          }
+          await hapusFolderKosongFn(path.win32.resolve(frame.pathDir));
+        } catch {
+          // Abaikan subfolder yang belum kosong atau masih terkunci
+        }
+        continue;
+      }
+
+      let daftarEntri: fs.Dirent[];
+      try {
+        daftarEntri = await readdirFn(frame.pathDir, { withFileTypes: true });
+      } catch (err) {
+        if (apakahErrorTerkunci(err)) {
+          jumlahDilewati += 1;
+        }
+        continue;
+      }
+
+      if (validasiPathDiDalamRoot(rootPath, frame.pathDir)) {
+        tumpukan.push({ pathDir: frame.pathDir, sudahEkspansi: true });
+      }
+
+      for (const entri of daftarEntri) {
+        if (opsi.signal?.aborted) {
+          break;
+        }
+
+        if (entri.isSymbolicLink()) {
+          jumlahDilewati += 1;
+          continue;
+        }
+
+        const fullPath = path.win32.join(frame.pathDir, entri.name);
+        if (
+          !validasiPathDiDalamRoot(rootPath, fullPath) ||
+          apakahPathTerlarang(fullPath, opsi.envPaths)
+        ) {
+          continue;
+        }
+
+        if (apakahDiDalamDirektoriAplikasi(fullPath, opsi.execPath)) {
+          jumlahDilewati += 1;
+          continue;
+        }
+
+        if (entri.isDirectory()) {
+          if (hanyaPolaFile) {
+            continue;
+          }
+          try {
+            if (await apakahTautanAtauReparse(fullPath, { lstat: lstatFn })) {
+              jumlahDilewati += 1;
+              continue;
+            }
+          } catch (err) {
+            if (apakahErrorTerkunci(err)) {
+              jumlahDilewati += 1;
+            }
+            continue;
+          }
+          tumpukan.push({ pathDir: fullPath, sudahEkspansi: false });
+          continue;
+        }
+
+        if (hanyaPolaFile && !opsi.definisi.polaNamaFile?.test(entri.name)) {
+          continue;
+        }
+
+        const pathSiapCek = path.win32.resolve(fullPath);
+        let stats: fs.Stats;
+        try {
+          stats = await lstatFn(pathSiapCek);
+        } catch (err) {
+          if (apakahErrorTerkunci(err)) {
+            jumlahDilewati += 1;
+          }
+          continue;
+        }
+
+        if (stats.isSymbolicLink()) {
+          jumlahDilewati += 1;
+          continue;
+        }
+
+        if (stats.isDirectory()) {
+          if (hanyaPolaFile) {
+            continue;
+          }
+          try {
+            if (await apakahTautanAtauReparse(fullPath, { lstat: lstatFn })) {
+              jumlahDilewati += 1;
+              continue;
+            }
+          } catch (err) {
+            if (apakahErrorTerkunci(err)) {
+              jumlahDilewati += 1;
+            }
+            continue;
+          }
+          tumpukan.push({ pathDir: fullPath, sudahEkspansi: false });
+          continue;
+        }
+
+        if (!stats.isFile()) {
+          continue;
+        }
+
+        if (berlakuGracePeriod && opsi.sekarangMs - stats.mtimeMs < GRACE_PERIOD_TEMP_MS) {
+          jumlahDilewati += 1;
+          continue;
+        }
+
+        try {
+          await hapusFileFn(pathSiapCek);
+          berhasilByte += stats.size;
+          jumlahDihapus += 1;
+        } catch (err) {
+          if (apakahErrorTerkunci(err)) {
+            jumlahDilewati += 1;
+            continue;
+          }
+          if (ambilKodeError(err) === 'ENOENT') {
+            continue;
+          }
+          throw err;
+        }
+      }
+    }
+  }
+
+  return { berhasilByte, jumlahDihapus, jumlahDilewati };
+}
+
+async function bersihkanWindowsUpdate(opsi: {
+  definisi: DefinisiTargetKategori;
+  envPaths: EnvPaths;
+  execPath: string;
+  sekarangMs: number;
+  signal?: AbortSignal;
+  deps?: PembersihDeps;
+}): Promise<HasilBersihKategori> {
+  const hasil: HasilBersihKategori = {
+    id: opsi.definisi.id,
+    nama: opsi.definisi.nama,
+    berhasilByte: 0,
+    jumlahDihapus: 0,
+    jumlahDilewati: 0,
+  };
+
+  let wuauservPerluDijalankanUlang = false;
+  let pesanError: string | undefined;
+
+  try {
+    const status = await jalankanPowershellTeks(SKRIP_STATUS_WUAUSERV, {
+      runner: opsi.deps?.runner,
+    });
+    if (status.trim().toLowerCase() === 'running') {
+      wuauservPerluDijalankanUlang = true;
+      await jalankanPowershellTeks(SKRIP_STOP_WUAUSERV, {
+        runner: opsi.deps?.runner,
+      });
+    }
+
+    const statistik = await bersihkanDaftarPathAman(opsi);
+    hasil.berhasilByte = statistik.berhasilByte;
+    hasil.jumlahDihapus = statistik.jumlahDihapus;
+    hasil.jumlahDilewati = statistik.jumlahDilewati;
+  } catch (err) {
+    pesanError = formatPesanError(err);
+  } finally {
+    // Pastikan layanan Windows Update selalu kembali aktif bila sebelumnya dihentikan
+    if (wuauservPerluDijalankanUlang) {
+      try {
+        await jalankanPowershellTeks(SKRIP_START_WUAUSERV, {
+          runner: opsi.deps?.runner,
+        });
+      } catch (errStart) {
+        const pesanStart = `Gagal menjalankan ulang wuauserv: ${formatPesanError(errStart)}`;
+        pesanError = pesanError ? `${pesanError}; ${pesanStart}` : pesanStart;
+      }
+    }
+  }
+
+  if (pesanError) {
+    hasil.error = pesanError;
+  }
+  return hasil;
+}
+
+async function prosesSatuKategori(opsi: {
+  definisi: DefinisiTargetKategori;
+  envPaths: EnvPaths;
+  execPath: string;
+  sekarangMs: number;
+  signal?: AbortSignal;
+  deps?: PembersihDeps;
+}): Promise<HasilBersihKategori> {
+  const { definisi } = opsi;
+
+  if (definisi.jenis === 'recycle-bin') {
+    try {
+      await jalankanPowershellTeks(SKRIP_RECYCLE_BIN, {
+        runner: opsi.deps?.runner,
+      });
+      return {
+        id: definisi.id,
+        nama: definisi.nama,
+        berhasilByte: 0,
+        jumlahDihapus: 0,
+        jumlahDilewati: 0,
+      };
+    } catch (err) {
+      return {
+        id: definisi.id,
+        nama: definisi.nama,
+        berhasilByte: 0,
+        jumlahDihapus: 0,
+        jumlahDilewati: 0,
+        error: formatPesanError(err),
+      };
+    }
+  }
+
+  if (definisi.id === 'windows-update') {
+    return bersihkanWindowsUpdate(opsi);
+  }
+
+  if (definisi.jenis === 'delivery-optimization') {
+    let pesanErrorPs: string | undefined;
+    try {
+      await jalankanPowershellTeks(SKRIP_DELIVERY_OPTIMIZATION, {
+        runner: opsi.deps?.runner,
+      });
+    } catch (err) {
+      pesanErrorPs = formatPesanError(err);
+    }
+
+    try {
+      const statistik = await bersihkanDaftarPathAman(opsi);
+      return {
+        id: definisi.id,
+        nama: definisi.nama,
+        berhasilByte: statistik.berhasilByte,
+        jumlahDihapus: statistik.jumlahDihapus,
+        jumlahDilewati: statistik.jumlahDilewati,
+        ...(pesanErrorPs ? { error: pesanErrorPs } : {}),
+      };
+    } catch (err) {
+      const pesanGabung = pesanErrorPs
+        ? `${pesanErrorPs}; ${formatPesanError(err)}`
+        : formatPesanError(err);
+      return {
+        id: definisi.id,
+        nama: definisi.nama,
+        berhasilByte: 0,
+        jumlahDihapus: 0,
+        jumlahDilewati: 0,
+        error: pesanGabung,
+      };
+    }
+  }
+
+  try {
+    const statistik = await bersihkanDaftarPathAman(opsi);
+    return {
+      id: definisi.id,
+      nama: definisi.nama,
+      berhasilByte: statistik.berhasilByte,
+      jumlahDihapus: statistik.jumlahDihapus,
+      jumlahDilewati: statistik.jumlahDilewati,
+    };
+  } catch (err) {
+    return {
+      id: definisi.id,
+      nama: definisi.nama,
+      berhasilByte: 0,
+      jumlahDihapus: 0,
+      jumlahDilewati: 0,
+      error: formatPesanError(err),
+    };
+  }
+}
+
+export async function bersihkanKategoriTerpilih(opsi: {
+  kategoriIds: KategoriSampahId[];
+  isAdmin: boolean;
+  envPaths?: EnvPaths;
+  execPath?: string;
+  sekarangMs?: number;
+  signal?: AbortSignal;
+  onProgress?: (p: ProgressScan) => void;
+  deps?: PembersihDeps;
+}): Promise<RingkasanBersihSampah> {
+  const envPaths = opsi.envPaths ?? ambilEnvPathsWindows();
+  const execPath = opsi.execPath ?? process.execPath;
+  const sekarangMs = opsi.sekarangMs ?? Date.now();
+
+  const hasilPerKategori: HasilBersihKategori[] = [];
+  let totalDibebaskanByte = 0;
+  let totalFileDihapus = 0;
+  let totalFileDilewati = 0;
+
+  if (opsi.signal?.aborted) {
+    return {
+      hasilPerKategori,
+      totalDibebaskanByte,
+      totalFileDihapus,
+      totalFileDilewati,
+    };
+  }
+
+  const katalog = await bangunKatalogSampah(envPaths);
+  const petaKatalog = new Map<string, DefinisiTargetKategori>(
+    katalog.map((item) => [item.id, item]),
+  );
+  const daftarIdUnik = deduplikasiKategoriIds(opsi.kategoriIds);
+
+  for (let i = 0; i < daftarIdUnik.length; i += 1) {
+    if (opsi.signal?.aborted) {
+      break;
+    }
+
+    const kategoriId = daftarIdUnik[i];
+    const definisi = petaKatalog.get(kategoriId);
+
+    opsi.onProgress?.({
+      tahap: definisi?.grup ?? 'pembersihan',
+      labelAktif: definisi?.nama ?? String(kategoriId),
+      persen: Math.round((i / daftarIdUnik.length) * 100),
+      terhitungByte: totalDibebaskanByte,
+    });
+
+    if (opsi.signal?.aborted) {
+      break;
+    }
+
+    let hasilItem: HasilBersihKategori;
+    if (!definisi) {
+      hasilItem = {
+        id: kategoriId,
+        nama: String(kategoriId),
+        berhasilByte: 0,
+        jumlahDihapus: 0,
+        jumlahDilewati: 0,
+        error: 'Kategori pembersihan tidak dikenal atau tidak terdaftar.',
+      };
+    } else if (definisi.perluAdmin && !opsi.isAdmin) {
+      hasilItem = {
+        id: definisi.id,
+        nama: definisi.nama,
+        berhasilByte: 0,
+        jumlahDihapus: 0,
+        jumlahDilewati: 0,
+        error: 'Kategori ini memerlukan Mode Admin.',
+      };
+    } else {
+      hasilItem = await prosesSatuKategori({
+        definisi,
+        envPaths,
+        execPath,
+        sekarangMs,
+        signal: opsi.signal,
+        deps: opsi.deps,
+      });
+    }
+
+    hasilPerKategori.push(hasilItem);
+    totalDibebaskanByte += hasilItem.berhasilByte;
+    totalFileDihapus += hasilItem.jumlahDihapus;
+    totalFileDilewati += hasilItem.jumlahDilewati;
+  }
+
+  return {
+    hasilPerKategori,
+    totalDibebaskanByte,
+    totalFileDihapus,
+    totalFileDilewati,
+  };
+}
