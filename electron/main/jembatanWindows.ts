@@ -53,6 +53,46 @@ export async function jalankanPowershellTeks(
   return stdout.replace(/^\uFEFF/, '').trim();
 }
 
+// Hapus command line powershell.exe dan payload Base64 agar tidak bocor ke pesan error UI
+export function sanitasiTeksErrorPowershell(teks: string): string {
+  return teks
+    .split(/\r?\n/)
+    .map((baris) =>
+      baris
+        .replace(/^Command failed:\s*.*powershell\.exe\b.*(?:-EncodedCommand\s+[A-Za-z0-9+/=]+)?/i, '')
+        .replace(/powershell\.exe\b.*?-EncodedCommand\s+[A-Za-z0-9+/=]+/gi, '')
+        .replace(/-EncodedCommand\s+[A-Za-z0-9+/=]+/gi, '')
+        .trim(),
+    )
+    .filter(Boolean)
+    .join(' ');
+}
+
+export function formatPesanErrorPowershell(
+  err: unknown,
+  fallback = 'Perintah PowerShell gagal dijalankan.',
+): string {
+  if (typeof err === 'object' && err !== null) {
+    const catatan = err as { stderr?: unknown; message?: unknown };
+    if (typeof catatan.stderr === 'string') {
+      const stderrBersih = sanitasiTeksErrorPowershell(catatan.stderr);
+      if (stderrBersih) {
+        return stderrBersih;
+      }
+    }
+    if (typeof catatan.message === 'string') {
+      const messageBersih = sanitasiTeksErrorPowershell(catatan.message);
+      if (messageBersih) {
+        return messageBersih;
+      }
+    }
+  }
+
+  const teksMentah = err instanceof Error ? err.message : String(err);
+  const bersih = sanitasiTeksErrorPowershell(teksMentah);
+  return bersih || fallback;
+}
+
 export async function jalankanPowershellJson<T>(
   script: string,
   opsi?: { timeoutMs?: number; runner?: ExecFileRunner },

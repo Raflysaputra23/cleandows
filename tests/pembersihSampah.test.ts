@@ -120,7 +120,7 @@ describe('pembersihSampah', () => {
   it('menghapus isi Temp dan subfolder kosong sambil menjaga folder induk, grace period 5 menit, dan direktori aplikasi', async () => {
     const rootDir = buatTempDirUji('cleandows-bersih-temp-');
     const envPaths = buatEnvFixture(rootDir);
-    const sekarangMs = Date.UTC(2026, 11, 19, 10, 0, 0);
+    const sekarangMs = Date.now() + GRACE_PERIOD_TEMP_MS + 120_000;
     const waktuLamaMs = sekarangMs - GRACE_PERIOD_TEMP_MS - 10_000;
     const waktuTepatBatasMs = sekarangMs - GRACE_PERIOD_TEMP_MS;
     const waktuBaruMs = sekarangMs - GRACE_PERIOD_TEMP_MS + 10_000;
@@ -167,7 +167,7 @@ describe('pembersihSampah', () => {
   it('melewati NTFS junction nyata di dalam Temp tanpa menyentuh file pribadi di luar folder target', async () => {
     const rootDir = buatTempDirUji('cleandows-bersih-junction-');
     const envPaths = buatEnvFixture(rootDir);
-    const sekarangMs = Date.UTC(2026, 11, 19, 10, 0, 0);
+    const sekarangMs = Date.now() + GRACE_PERIOD_TEMP_MS + 120_000;
     const waktuLamaMs = sekarangMs - GRACE_PERIOD_TEMP_MS - 60_000;
 
     const luarDir = path.join(rootDir, 'proyek-kuliah');
@@ -499,8 +499,8 @@ describe('pembersihSampah', () => {
     expect(hasilRb?.jumlahDihapus).toBe(2);
 
     const hasilDo = hasil.hasilPerKategori.find((item) => item.id === 'delivery-optimization');
-    expect(hasilDo?.berhasilByte).toBe(byteDo + 1536);
-    expect(hasilDo?.jumlahDihapus).toBe(1 + 3);
+    expect(hasilDo?.berhasilByte).toBe(Math.max(byteDo, 1536));
+    expect(hasilDo?.jumlahDihapus).toBe(3);
 
     expect(fs.existsSync(doFile)).toBe(false);
     expect(fs.existsSync(doDir)).toBe(true);
@@ -509,8 +509,8 @@ describe('pembersihSampah', () => {
     expect(fs.existsSync(pnpmStoreFile)).toBe(true);
     expect(fs.readFileSync(pnpmStoreFile, 'utf8')).toBe('store-penting');
 
-    expect(hasil.totalDibebaskanByte).toBe(1200 + byteDo + 1536 + bytePnpm);
-    expect(hasil.totalFileDihapus).toBe(2 + 1 + 3 + 1);
+    expect(hasil.totalDibebaskanByte).toBe(1200 + Math.max(byteDo, 1536) + bytePnpm);
+    expect(hasil.totalFileDihapus).toBe(2 + 3 + 1);
   });
 
   it('tetap aman saat query ukuran recycle-bin sebelum atau sesudah gagal', async () => {
@@ -570,7 +570,7 @@ describe('pembersihSampah', () => {
   it('berhenti rapi saat signal di-abort dan memanggil onProgress', async () => {
     const rootDir = buatTempDirUji('cleandows-bersih-abort-');
     const envPaths = buatEnvFixture(rootDir);
-    const sekarangMs = Date.UTC(2026, 11, 19, 10, 0, 0);
+    const sekarangMs = Date.now() + GRACE_PERIOD_TEMP_MS + 120_000;
     const waktuLamaMs = sekarangMs - GRACE_PERIOD_TEMP_MS - 60_000;
 
     const fileTemp = path.join(envPaths.tempDir, 'a.tmp');
@@ -593,13 +593,14 @@ describe('pembersihSampah', () => {
 
     expect(progres).toHaveLength(1);
     expect(hasil.hasilPerKategori).toHaveLength(0);
+    expect(hasil.dibatalkan).toBe(true);
     expect(fs.existsSync(fileTemp)).toBe(true);
   });
 
   it('mempertahankan statistik parsial dan error saat file melempar EIO di tengah pembersihan', async () => {
     const rootDir = buatTempDirUji('cleandows-bersih-eio-');
     const envPaths = buatEnvFixture(rootDir);
-    const sekarangMs = Date.UTC(2026, 11, 19, 10, 0, 0);
+    const sekarangMs = Date.now() + GRACE_PERIOD_TEMP_MS + 120_000;
     const waktuLamaMs = sekarangMs - GRACE_PERIOD_TEMP_MS - 60_000;
 
     const file1 = path.join(envPaths.tempDir, 'a-sukses.tmp');
@@ -719,5 +720,42 @@ describe('pembersihSampah', () => {
     expect(fs.existsSync(wuFile1)).toBe(false);
     expect(fs.existsSync(wuFile2)).toBe(true);
     expect(fs.existsSync(wuDir)).toBe(true);
+  });
+
+  it('melewati file Temp yang mtime-nya lama tetapi baru saja dibuat (birthtimeMs dalam grace period)', async () => {
+    const rootDir = buatTempDirUji('cleandows-bersih-birthtime-');
+    const envPaths = buatEnvFixture(rootDir);
+    const sekarangMs = Date.now() + 60_000;
+    const waktuLamaMs = sekarangMs - GRACE_PERIOD_TEMP_MS - 120_000;
+    const waktuBaruMs = sekarangMs - 30_000;
+
+    const fileZipEkstrak = path.join(envPaths.tempDir, 'ekstrak-baru.tmp');
+    tulisFile(fileZipEkstrak, 'isi-ekstrak', waktuLamaMs);
+
+    const lstatAsli = fs.promises.lstat.bind(fs.promises);
+    const targetNorm = path.win32.resolve(fileZipEkstrak).toLowerCase();
+    const lstatMock = (async (target: fs.PathLike, opts?: fs.StatOptions) => {
+      const stats = await lstatAsli(target, opts as undefined);
+      if (path.win32.resolve(String(target)).toLowerCase() === targetNorm) {
+        return Object.assign(Object.create(Object.getPrototypeOf(stats)), stats, {
+          mtimeMs: waktuLamaMs,
+          ctimeMs: waktuBaruMs,
+          birthtimeMs: waktuBaruMs,
+        });
+      }
+      return stats;
+    }) as typeof fs.promises.lstat;
+
+    const hasil = await bersihkanKategoriTerpilih({
+      kategoriIds: ['user-temp'],
+      isAdmin: false,
+      envPaths,
+      sekarangMs,
+      deps: { runner: buatRunnerKosong(), lstat: lstatMock },
+    });
+
+    expect(fs.existsSync(fileZipEkstrak)).toBe(true);
+    expect(hasil.hasilPerKategori[0].jumlahDihapus).toBe(0);
+    expect(hasil.hasilPerKategori[0].jumlahDilewati).toBe(1);
   });
 });

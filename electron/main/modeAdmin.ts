@@ -1,5 +1,6 @@
 import type { HasilRelaunchAdmin, StatusModeAdmin } from '../../shared/types';
 import {
+  formatPesanErrorPowershell,
   jalankanPowershellJson,
   jalankanPowershellTeks,
   type ExecFileRunner,
@@ -82,42 +83,6 @@ function apakahBatalUac(err: unknown): boolean {
   return POLA_BATAL_UAC.test(String(err));
 }
 
-// Hapus command line powershell.exe dan payload Base64 agar tidak bocor ke pesan error UI
-function sanitasiTeksErrorPowershell(teks: string): string {
-  return teks
-    .split(/\r?\n/)
-    .map((baris) =>
-      baris
-        .replace(/^Command failed:\s*.*powershell\.exe\b.*(?:-EncodedCommand\s+[A-Za-z0-9+/=]+)?/i, '')
-        .replace(/powershell\.exe\b.*?-EncodedCommand\s+[A-Za-z0-9+/=]+/gi, '')
-        .trim(),
-    )
-    .filter(Boolean)
-    .join(' ');
-}
-
-function formatPesanErrorRelaunch(err: unknown): string {
-  if (typeof err === 'object' && err !== null) {
-    const catatan = err as { stderr?: unknown; message?: unknown };
-    if (typeof catatan.stderr === 'string') {
-      const stderrBersih = sanitasiTeksErrorPowershell(catatan.stderr);
-      if (stderrBersih) {
-        return stderrBersih;
-      }
-    }
-    if (typeof catatan.message === 'string') {
-      const messageBersih = sanitasiTeksErrorPowershell(catatan.message);
-      if (messageBersih) {
-        return messageBersih;
-      }
-    }
-  }
-
-  const teksMentah = err instanceof Error ? err.message : String(err);
-  const bersih = sanitasiTeksErrorPowershell(teksMentah);
-  return bersih || 'Perintah elevasi PowerShell gagal dijalankan.';
-}
-
 export async function cekStatusAdmin(deps?: {
   runner?: ExecFileRunner;
 }): Promise<StatusModeAdmin> {
@@ -198,7 +163,10 @@ export async function mintaModeAdmin(deps: {
       };
     }
 
-    const pesanError = formatPesanErrorRelaunch(err);
+    const pesanError = formatPesanErrorPowershell(
+      err,
+      'Perintah elevasi PowerShell gagal dijalankan.',
+    );
     return {
       status: 'gagal',
       pesan: `Gagal meluncurkan Mode Admin: ${pesanError}`,

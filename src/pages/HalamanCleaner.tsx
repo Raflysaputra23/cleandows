@@ -288,7 +288,7 @@ export function HalamanCleaner({
     }
     setSedangBatal(true);
     try {
-      await window.cleandowsApi.batalkanOperasi();
+      await window.cleandowsApi.batalkanOperasi('cleaner');
     } catch {
       setSedangBatal(false);
     }
@@ -496,7 +496,7 @@ export function HalamanCleaner({
               <div className="mt-2 h-2 w-full overflow-hidden rounded-full bg-permukaan-2">
                 <div
                   className={`h-full rounded-full bg-aksen-biru transition-all duration-300 ${
-                    persenProgress === undefined ? 'w-2/5 animate-pulse' : ''
+                    persenProgress === undefined ? 'cleandows-bar-indeterminate' : ''
                   }`}
                   style={persenProgress !== undefined ? { width: `${persenProgress}%` } : undefined}
                 />
@@ -517,9 +517,16 @@ export function HalamanCleaner({
 
         {hasilBersih && (
           <section className="space-y-4 rounded-2xl border border-aksen-emerald/35 bg-aksen-emerald/10 p-5">
-            <div className="flex items-center gap-2.5 text-aksen-emerald">
-              <CheckCircle2 className="h-5 w-5 shrink-0" />
-              <h2 className="text-base font-bold">Ringkasan Hasil Pembersihan</h2>
+            <div className="flex flex-wrap items-center justify-between gap-2 text-aksen-emerald">
+              <div className="flex items-center gap-2.5">
+                <CheckCircle2 className="h-5 w-5 shrink-0" />
+                <h2 className="text-base font-bold">Ringkasan Hasil Pembersihan</h2>
+              </div>
+              {hasilBersih.dibatalkan && (
+                <span className="rounded-lg bg-aksen-amber/15 px-2.5 py-1 text-xs font-semibold text-aksen-amber">
+                  Dibatalkan sebelum semua kategori selesai
+                </span>
+              )}
             </div>
 
             <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">

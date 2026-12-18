@@ -6,7 +6,11 @@ import type {
   ProgressScan,
   RingkasanBersihSampah,
 } from '../../shared/types';
-import { jalankanPowershellTeks, type ExecFileRunner } from './jembatanWindows';
+import {
+  formatPesanErrorPowershell,
+  jalankanPowershellTeks,
+  type ExecFileRunner,
+} from './jembatanWindows';
 import { bangunKatalogSampah, type DefinisiTargetKategori } from './katalogSampah';
 import {
   bacaStatusDeliveryOptimization,
@@ -69,7 +73,7 @@ function apakahErrorTerkunci(err: unknown): boolean {
 }
 
 function formatPesanError(err: unknown): string {
-  return err instanceof Error ? err.message : String(err);
+  return formatPesanErrorPowershell(err);
 }
 
 function gabungPesanError(awal: string | undefined, tambahan: string): string {
@@ -267,7 +271,8 @@ async function bersihkanDaftarPathAman(opsi: {
           continue;
         }
 
-        if (berlakuGracePeriod && opsi.sekarangMs - stats.mtimeMs < GRACE_PERIOD_TEMP_MS) {
+        const waktuTerbaruMs = Math.max(stats.mtimeMs, stats.ctimeMs, stats.birthtimeMs);
+        if (berlakuGracePeriod && opsi.sekarangMs - waktuTerbaruMs < GRACE_PERIOD_TEMP_MS) {
           jumlahDilewati += 1;
           continue;
         }
@@ -428,6 +433,19 @@ async function prosesSatuKategori(opsi: {
     }
 
     const statistik = await bersihkanDaftarPathAman(opsi);
+    if (opsi.signal?.aborted) {
+      return {
+        id: definisi.id,
+        nama: definisi.nama,
+        berhasilByte: statistik.berhasilByte,
+        jumlahDihapus: statistik.jumlahDihapus,
+        jumlahDilewati: statistik.jumlahDilewati,
+        ...(pesanErrorPs || statistik.error
+          ? { error: gabungPesanError(pesanErrorPs, statistik.error ?? '') }
+          : {}),
+      };
+    }
+
     const [doSesudah, folderSesudah] = await Promise.all([
       bacaStatusDeliveryOptimization({ runner: opsi.deps?.runner }),
       pindaiDaftarPathAman({
@@ -458,8 +476,9 @@ async function prosesSatuKategori(opsi: {
     return {
       id: definisi.id,
       nama: definisi.nama,
-      berhasilByte: Math.max(statistik.berhasilByte, selisihFolderByte) + selisihDoByte,
-      jumlahDihapus: Math.max(statistik.jumlahDihapus, selisihFolderFile) + selisihDoFile,
+      // Ambil nilai maksimum agar penghapusan folder dan status DO tidak dihitung ganda
+      berhasilByte: Math.max(statistik.berhasilByte, selisihFolderByte, selisihDoByte),
+      jumlahDihapus: Math.max(statistik.jumlahDihapus, selisihFolderFile, selisihDoFile),
       jumlahDilewati: statistik.jumlahDilewati,
       ...(pesanError ? { error: pesanError } : {}),
     };
@@ -501,6 +520,7 @@ export async function bersihkanKategoriTerpilih(opsi: {
       totalDibebaskanByte,
       totalFileDihapus,
       totalFileDilewati,
+      dibatalkan: true,
     };
   }
 
@@ -509,9 +529,11 @@ export async function bersihkanKategoriTerpilih(opsi: {
     katalog.map((item) => [item.id, item]),
   );
   const daftarIdUnik = deduplikasiKategoriIds(opsi.kategoriIds);
+  let dibatalkan = false;
 
   for (let i = 0; i < daftarIdUnik.length; i += 1) {
     if (opsi.signal?.aborted) {
+      dibatalkan = true;
       break;
     }
 
@@ -526,6 +548,7 @@ export async function bersihkanKategoriTerpilih(opsi: {
     });
 
     if (opsi.signal?.aborted) {
+      dibatalkan = true;
       break;
     }
 
@@ -565,10 +588,15 @@ export async function bersihkanKategoriTerpilih(opsi: {
     totalFileDilewati += hasilItem.jumlahDilewati;
   }
 
+  if (opsi.signal?.aborted) {
+    dibatalkan = true;
+  }
+
   return {
     hasilPerKategori,
     totalDibebaskanByte,
     totalFileDihapus,
     totalFileDilewati,
+    ...(dibatalkan ? { dibatalkan: true } : {}),
   };
 }

@@ -10,6 +10,7 @@ import type {
   ProgressScan,
   RingkasanBersihSampah,
   RingkasanScanSampah,
+  ScopeOperasi,
   StatusAwalAplikasi,
   StatusModeAdmin,
   SumberStartup,
@@ -67,10 +68,13 @@ export interface IpcServices {
   daftarDriveLokal: () => Promise<InfoDrive[]>;
   pindaiBiangKerokUmum: (opsi: {
     driveRoot: string;
+    pohonTerpindai?: HasilDetektifStorage['pohonRoot'];
     signal?: AbortSignal;
+    onProgress?: (p: ProgressScan) => void;
   }) => Promise<HasilDetektifStorage['biangKerok']>;
   pindaiPohonStorage: (opsi: {
     rootPath: string;
+    totalTerpakaiDriveByte?: number;
     signal?: AbortSignal;
     onProgress?: (p: ProgressScan) => void;
   }) => Promise<HasilDetektifStorage['pohonRoot']>;
@@ -82,6 +86,7 @@ export interface IpcServices {
   tutupAplikasiAman: (opsi: {
     pids: number[];
     mode: 'halus' | 'paksa';
+    namaAplikasiDiharapkan?: string;
     selfPids?: ReadonlySet<number>;
   }) => Promise<HasilTutupAplikasi>;
   daftarAplikasiStartup: (opsi: { isAdmin: boolean }) => Promise<ItemStartup[]>;
@@ -189,7 +194,8 @@ function validasiPathAbsolutLokal(raw: unknown): string {
 function validasiArgumenTutupAplikasi(
   rawPids: unknown,
   rawMode: unknown,
-): { pids: number[]; mode: 'halus' | 'paksa' } {
+  rawNamaAplikasi?: unknown,
+): { pids: number[]; mode: 'halus' | 'paksa'; namaAplikasiDiharapkan?: string } {
   if (!Array.isArray(rawPids) || rawPids.length === 0) {
     throw new Error('Daftar PID aplikasi harus berupa array integer positif yang tidak kosong.');
   }
@@ -206,9 +212,22 @@ function validasiArgumenTutupAplikasi(
     throw new Error('Mode penutupan aplikasi tidak valid.');
   }
 
+  let namaAplikasiDiharapkan: string | undefined;
+  if (rawNamaAplikasi !== undefined) {
+    if (
+      typeof rawNamaAplikasi !== 'string' ||
+      POLA_KARAKTER_KONTROL.test(rawNamaAplikasi) ||
+      rawNamaAplikasi.trim().length === 0
+    ) {
+      throw new Error('Nama aplikasi target tidak valid.');
+    }
+    namaAplikasiDiharapkan = rawNamaAplikasi.trim();
+  }
+
   return {
     pids,
     mode: rawMode,
+    ...(namaAplikasiDiharapkan ? { namaAplikasiDiharapkan } : {}),
   };
 }
 
@@ -252,7 +271,7 @@ function validasiPayloadStartup(raw: unknown): {
 }
 
 export function daftarHandlerIpc(ipcMain: IpcMainLike, deps: IpcServices): void {
-  let controllerAktif: AbortController | null = null;
+  const controllerPerScope = new Map<ScopeOperasi, AbortController>();
   let cacheStatusAdmin: StatusModeAdmin | null = null;
 
   const ambilStatusAdmin = async (): Promise<StatusModeAdmin> => {
@@ -262,13 +281,14 @@ export function daftarHandlerIpc(ipcMain: IpcMainLike, deps: IpcServices): void 
     return cacheStatusAdmin;
   };
 
-  // Kaitkan operasi aktif ke signal aplikasi agar penutupan jendela langsung menghentikan scan/clean
+  // Pisahkan controller per fitur agar pembatalan di satu halaman tidak memutus halaman lain
   const jalankanDenganAbort = async <T>(
+    scope: ScopeOperasi,
     tugas: (controller: AbortController) => Promise<T>,
   ): Promise<T> => {
-    controllerAktif?.abort();
+    controllerPerScope.get(scope)?.abort();
     const controller = new AbortController();
-    controllerAktif = controller;
+    controllerPerScope.set(scope, controller);
 
     const signalAplikasi = deps.signalAplikasi;
     const tanganiTutupAplikasi = () => controller.abort();
@@ -284,8 +304,8 @@ export function daftarHandlerIpc(ipcMain: IpcMainLike, deps: IpcServices): void 
       return await tugas(controller);
     } finally {
       signalAplikasi?.removeEventListener('abort', tanganiTutupAplikasi);
-      if (controllerAktif === controller) {
-        controllerAktif = null;
+      if (controllerPerScope.get(scope) === controller) {
+        controllerPerScope.delete(scope);
       }
     }
   };
@@ -327,12 +347,21 @@ export function daftarHandlerIpc(ipcMain: IpcMainLike, deps: IpcServices): void 
     }
   });
 
-  ipcMain.handle(CHANNEL_IPC.batalkanOperasi, async (): Promise<void> => {
-    controllerAktif?.abort();
+  ipcMain.handle(CHANNEL_IPC.batalkanOperasi, async (_event, rawScope?: unknown): Promise<void> => {
+    if (rawScope === undefined) {
+      for (const controller of controllerPerScope.values()) {
+        controller.abort();
+      }
+      return;
+    }
+    if (rawScope !== 'cleaner' && rawScope !== 'detektif') {
+      throw new Error('Scope pembatalan operasi tidak valid.');
+    }
+    controllerPerScope.get(rawScope)?.abort();
   });
 
   ipcMain.handle(CHANNEL_IPC.scanSampah, async (event): Promise<RingkasanScanSampah> => {
-    return jalankanDenganAbort(async (controller) => {
+    return jalankanDenganAbort('cleaner', async (controller) => {
       const statusAdmin = await ambilStatusAdmin();
       return deps.pindaiSemuaSampah({
         isAdmin: statusAdmin.isAdmin,
@@ -346,7 +375,7 @@ export function daftarHandlerIpc(ipcMain: IpcMainLike, deps: IpcServices): void 
     CHANNEL_IPC.bersihkanSampah,
     async (event, rawKategoriIds): Promise<RingkasanBersihSampah> => {
       const kategoriIds = validasiKategoriIds(rawKategoriIds);
-      return jalankanDenganAbort(async (controller) => {
+      return jalankanDenganAbort('cleaner', async (controller) => {
         const statusAdmin = await ambilStatusAdmin();
         return deps.bersihkanKategoriTerpilih({
           kategoriIds,
@@ -366,19 +395,30 @@ export function daftarHandlerIpc(ipcMain: IpcMainLike, deps: IpcServices): void 
     CHANNEL_IPC.scanDetektifStorage,
     async (event, rawDriveRoot): Promise<HasilDetektifStorage> => {
       const driveRoot = validasiDriveRoot(rawDriveRoot);
-      return jalankanDenganAbort(async (controller) => {
+      return jalankanDenganAbort('detektif', async (controller) => {
         try {
-          const [biangKerok, pohonRoot] = await Promise.all([
-            deps.pindaiBiangKerokUmum({
-              driveRoot,
-              signal: controller.signal,
-            }),
-            deps.pindaiPohonStorage({
-              rootPath: driveRoot,
-              signal: controller.signal,
-              onProgress: (progress) => kirimProgress(event, CHANNEL_IPC.progressScan, progress),
-            }),
-          ]);
+          const daftarDrive = await deps.daftarDriveLokal().catch(() => [] as InfoDrive[]);
+          const infoDrive = daftarDrive.find(
+            (drive) => drive.root.trim().toLowerCase() === driveRoot.toLowerCase(),
+          );
+          const totalTerpakaiDriveByte =
+            infoDrive && infoDrive.terpakaiByte > 0 ? infoDrive.terpakaiByte : undefined;
+
+          const onProgress = (progress: ProgressScan) =>
+            kirimProgress(event, CHANNEL_IPC.progressScan, progress);
+
+          const pohonRoot = await deps.pindaiPohonStorage({
+            rootPath: driveRoot,
+            ...(totalTerpakaiDriveByte ? { totalTerpakaiDriveByte } : {}),
+            signal: controller.signal,
+            onProgress,
+          });
+          const biangKerok = await deps.pindaiBiangKerokUmum({
+            driveRoot,
+            pohonTerpindai: pohonRoot,
+            signal: controller.signal,
+            onProgress,
+          });
 
           return {
             driveRoot,
@@ -415,11 +455,16 @@ export function daftarHandlerIpc(ipcMain: IpcMainLike, deps: IpcServices): void 
 
   ipcMain.handle(
     CHANNEL_IPC.tutupAplikasi,
-    async (_event, rawPids, rawMode): Promise<HasilTutupAplikasi> => {
-      const { pids, mode } = validasiArgumenTutupAplikasi(rawPids, rawMode);
+    async (_event, rawPids, rawMode, rawNamaAplikasi): Promise<HasilTutupAplikasi> => {
+      const { pids, mode, namaAplikasiDiharapkan } = validasiArgumenTutupAplikasi(
+        rawPids,
+        rawMode,
+        rawNamaAplikasi,
+      );
       return deps.tutupAplikasiAman({
         pids,
         mode,
+        ...(namaAplikasiDiharapkan ? { namaAplikasiDiharapkan } : {}),
         selfPids: deps.ambilSelfPids?.(),
       });
     },

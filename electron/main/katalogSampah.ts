@@ -233,6 +233,19 @@ export async function bangunKatalogSampah(
       [
         {
           basisDir: envPaths.windowsDir,
+          segmen: [
+            'ServiceProfiles',
+            'NetworkService',
+            'AppData',
+            'Local',
+            'Microsoft',
+            'Windows',
+            'DeliveryOptimization',
+            'Cache',
+          ],
+        },
+        {
+          basisDir: envPaths.windowsDir,
           segmen: ['SoftwareDistribution', 'DeliveryOptimization', 'Cache'],
         },
         {

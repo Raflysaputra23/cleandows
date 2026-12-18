@@ -234,7 +234,19 @@ describe('katalogSampah dan scannerSampah', () => {
       path.join(envPaths.windowsDir, 'SoftwareDistribution', 'Download', 'wu.cab'),
       420,
     );
+    const doDirWin11 = path.join(
+      envPaths.windowsDir,
+      'ServiceProfiles',
+      'NetworkService',
+      'AppData',
+      'Local',
+      'Microsoft',
+      'Windows',
+      'DeliveryOptimization',
+      'Cache',
+    );
     const byteDo =
+      tulisFileUkuran(path.join(doDirWin11, 'do-win11.bin'), 200) +
       tulisFileUkuran(
         path.join(envPaths.windowsDir, 'SoftwareDistribution', 'DeliveryOptimization', 'Cache', 'do1.bin'),
         150,

@@ -231,7 +231,7 @@ export function HalamanDetektifStorage({
     }
     setSedangBatal(true);
     try {
-      await window.cleandowsApi.batalkanOperasi();
+      await window.cleandowsApi.batalkanOperasi('detektif');
     } catch {
       setSedangBatal(false);
     }
@@ -272,14 +272,37 @@ export function HalamanDetektifStorage({
         if (!sebelumnya) {
           return sebelumnya;
         }
+        const targetNorm = target.path
+          .trim()
+          .replace(/\//g, '\\')
+          .replace(/\\+$/, '')
+          .toLowerCase();
         const { nodeBaru } = hapusNodeDariPohon(sebelumnya.pohonRoot, target.path);
         const installerBaru = sebelumnya.biangKerok.installerDownloads.filter(
           (item) => !samakanPathWindows(item.path, target.path),
         );
+        const topAppDataBaru = sebelumnya.biangKerok.topAppData
+          .filter((item) => !samakanPathWindows(item.path, target.path))
+          .map((item) => {
+            const itemNorm = item.path
+              .trim()
+              .replace(/\//g, '\\')
+              .replace(/\\+$/, '')
+              .toLowerCase();
+            if (targetNorm.startsWith(`${itemNorm}\\`)) {
+              return {
+                ...item,
+                ukuranByte: Math.max(0, item.ukuranByte - target.ukuranByte),
+              };
+            }
+            return item;
+          })
+          .sort((a, b) => b.ukuranByte - a.ukuranByte);
         return {
           ...sebelumnya,
           biangKerok: {
             ...sebelumnya.biangKerok,
+            topAppData: topAppDataBaru,
             installerDownloads: installerBaru,
           },
           pohonRoot: nodeBaru,
@@ -318,10 +341,22 @@ export function HalamanDetektifStorage({
   const persenDrive = driveTerpilih
     ? hitungPersentase(driveTerpilih.terpakaiByte, driveTerpilih.totalByte)
     : 0;
-  const persenProgress =
-    typeof progressAktif?.persen === 'number' && Number.isFinite(progressAktif.persen)
-      ? Math.min(100, Math.max(0, Math.round(progressAktif.persen)))
-      : undefined;
+  const persenProgress = (() => {
+    if (typeof progressAktif?.persen === 'number' && Number.isFinite(progressAktif.persen)) {
+      return Math.min(100, Math.max(0, Math.round(progressAktif.persen)));
+    }
+    if (
+      typeof progressAktif?.terhitungByte === 'number' &&
+      driveTerpilih &&
+      driveTerpilih.terpakaiByte > 0
+    ) {
+      return Math.min(
+        92,
+        Math.max(2, Math.round((progressAktif.terhitungByte / driveTerpilih.terpakaiByte) * 92)),
+      );
+    }
+    return undefined;
+  })();
 
   return (
     <div className="flex h-full flex-col">
@@ -438,7 +473,7 @@ export function HalamanDetektifStorage({
               <div className="mt-2 h-2 w-full overflow-hidden rounded-full bg-permukaan-2">
                 <div
                   className={`h-full rounded-full bg-aksen-biru transition-all duration-300 ${
-                    persenProgress === undefined ? 'w-2/5 animate-pulse' : ''
+                    persenProgress === undefined ? 'cleandows-bar-indeterminate' : ''
                   }`}
                   style={persenProgress !== undefined ? { width: `${persenProgress}%` } : undefined}
                 />

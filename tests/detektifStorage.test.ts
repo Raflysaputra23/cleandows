@@ -520,4 +520,48 @@ describe('detektifStorage', () => {
       await expect(pindaiBiangKerokUmum({ driveRoot: inputTidakSah })).rejects.toThrow();
     }
   });
+
+  it('menghitung persen progres dinamis dan memakai ulang pohonTerpindai tanpa memindai AppData ganda', async () => {
+    const rootDir = buatTempDirUji('cleandows-progress-reuse-');
+    const envPaths = buatEnvFixture(rootDir);
+    const cacheLamaPath = path.join(envPaths.localAppData, 'Docker', 'cache.bin');
+    const byteDocker = tulisFile(cacheLamaPath, Buffer.alloc(4096, 7));
+    const byteLain = tulisFile(path.join(rootDir, 'DataLain', 'arsip.dat'), Buffer.alloc(4096, 9));
+    const totalTerpakai = byteDocker + byteLain;
+
+    const daftarPersen: number[] = [];
+    const pohonRoot = await pindaiPohonStorage({
+      rootPath: rootDir,
+      totalTerpakaiDriveByte: totalTerpakai,
+      envPaths,
+      onProgress: (p) => {
+        if (typeof p.persen === 'number') {
+          daftarPersen.push(p.persen);
+        }
+      },
+    });
+
+    expect(daftarPersen.length).toBeGreaterThanOrEqual(2);
+    expect(daftarPersen[0]).toBeGreaterThanOrEqual(2);
+    expect(daftarPersen[daftarPersen.length - 1]).toBe(92);
+
+    // Hapus file fisik setelah pohon terpindai untuk memastikan pindaiBiangKerokUmum memakai ulang pohonTerpindai
+    fs.rmSync(cacheLamaPath, { force: true });
+
+    const daftarPersenBiangKerok: number[] = [];
+    const biangKerok = await pindaiBiangKerokUmum({
+      driveRoot: rootDir,
+      envPaths,
+      pohonTerpindai: pohonRoot,
+      onProgress: (p) => {
+        if (typeof p.persen === 'number') {
+          daftarPersenBiangKerok.push(p.persen);
+        }
+      },
+    });
+
+    expect(biangKerok.topAppData[0]?.nama).toBe('Docker');
+    expect(biangKerok.topAppData[0]?.ukuranByte).toBe(byteDocker);
+    expect(daftarPersenBiangKerok).toContain(100);
+  });
 });

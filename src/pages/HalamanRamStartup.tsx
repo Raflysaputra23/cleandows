@@ -189,14 +189,37 @@ export function HalamanRamStartup({
     setPesanStatusRam(null);
 
     try {
-      const hasil = await window.cleandowsApi.tutupAplikasi(target.pids, target.mode);
+      const hasil = await window.cleandowsApi.tutupAplikasi(
+        target.pids,
+        target.mode,
+        target.namaAplikasi,
+      );
 
       if (hasil.status === 'masihAktif' && target.mode === 'halus') {
-        setModalTutup({
-          ...target,
-          mode: 'paksa',
-        });
-        await muatSnapshotRam(false);
+        try {
+          const snapshot = await window.cleandowsApi.ambilSnapshotRam();
+          setInfoRam(snapshot.infoRam);
+          setDaftarGrup(snapshot.daftarGrup);
+          const grupSegar = snapshot.daftarGrup.find(
+            (g) => g.namaAplikasi.toLowerCase() === target.namaAplikasi.toLowerCase(),
+          );
+          const pidSegar = grupSegar?.prosesList.map((p) => p.pid) ?? [];
+          if (pidSegar.length === 0) {
+            setModalTutup(null);
+            setPesanStatusRam(`${target.namaAplikasi} berhasil ditutup.`);
+            return;
+          }
+          setModalTutup({
+            ...target,
+            pids: pidSegar,
+            mode: 'paksa',
+          });
+        } catch {
+          setModalTutup({
+            ...target,
+            mode: 'paksa',
+          });
+        }
         return;
       }
 

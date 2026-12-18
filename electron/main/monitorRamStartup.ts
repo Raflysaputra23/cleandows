@@ -9,6 +9,7 @@ import type {
 } from '../../shared/types';
 import { hitungPersentase } from '../../shared/formatUkuran';
 import {
+  formatPesanErrorPowershell,
   jalankanPowershellJson,
   jalankanPowershellTeks,
   pastikanArray,
@@ -284,6 +285,7 @@ function bangunLiteralBlocklistPs(): string {
 export async function tutupAplikasiAman(opsi: {
   pids: number[];
   mode: 'halus' | 'paksa';
+  namaAplikasiDiharapkan?: string;
   tungguMs?: number;
   selfPids?: ReadonlySet<number>;
   deps?: { runner?: ExecFileRunner };
@@ -293,7 +295,7 @@ export async function tutupAplikasiAman(opsi: {
   }
 
   const targetPids = Array.from(new Set(opsi.pids));
-  if (targetPids.some((pid) => !Number.isInteger(pid) || pid <= 0)) {
+  if (targetPids.some((pid) => !Number.isSafeInteger(pid) || pid <= 0)) {
     return { status: 'ditolak', pesan: 'Daftar PID tidak valid.' };
   }
 
@@ -319,7 +321,7 @@ export async function tutupAplikasiAman(opsi: {
     );
     prosesAktif = pastikanArray(hasilCek);
   } catch (err) {
-    const pesanError = err instanceof Error ? err.message : String(err);
+    const pesanError = formatPesanErrorPowershell(err);
     return { status: 'gagal', pesan: `Gagal memeriksa proses target: ${pesanError}` };
   }
 
@@ -327,16 +329,24 @@ export async function tutupAplikasiAman(opsi: {
     return { status: 'ditutup', pesan: 'Aplikasi sudah tidak berjalan.' };
   }
 
+  const namaDiharapkanNorm = opsi.namaAplikasiDiharapkan?.trim()
+    ? normalisasiNamaProses(opsi.namaAplikasiDiharapkan)
+    : undefined;
   const entriHarapan: string[] = [];
   for (const item of prosesAktif) {
     const pid = Number(item.Id);
     const nama = typeof item.ProcessName === 'string' ? item.ProcessName.trim() : '';
     const sessionId = Number.isInteger(item.SessionId) ? Number(item.SessionId) : 0;
 
-    if (!Number.isInteger(pid) || !nama || apakahProsesDilindungi({ pid, nama, sessionId }, selfPids)) {
+    if (
+      !Number.isSafeInteger(pid) ||
+      !nama ||
+      apakahProsesDilindungi({ pid, nama, sessionId }, selfPids) ||
+      (namaDiharapkanNorm && normalisasiNamaProses(nama) !== namaDiharapkanNorm)
+    ) {
       return {
         status: 'ditolak',
-        pesan: 'Proses sistem atau proses dilindungi tidak boleh ditutup.',
+        pesan: 'Proses target tidak sesuai dengan aplikasi atau dilindungi sistem.',
       };
     }
     entriHarapan.push(`'${pid}' = ${ekspresiDecodeBase64Ps(normalisasiNamaProses(nama))}`);
@@ -433,7 +443,7 @@ export async function tutupAplikasiAman(opsi: {
       pesan: 'Respons penutupan aplikasi tidak dikenali.',
     };
   } catch (err) {
-    const pesanError = err instanceof Error ? err.message : String(err);
+    const pesanError = formatPesanErrorPowershell(err);
     return {
       status: 'gagal',
       pesan: `Gagal menutup aplikasi: ${pesanError}`,
@@ -580,7 +590,7 @@ export async function ubahStatusStartup(opsi: {
     await jalankanPowershellTeks(skrip, { runner: opsi.deps?.runner });
     return { berhasil: true };
   } catch (err) {
-    const pesanError = err instanceof Error ? err.message : String(err);
+    const pesanError = formatPesanErrorPowershell(err);
     return { berhasil: false, alasan: `Gagal mengubah status startup: ${pesanError}` };
   }
 }

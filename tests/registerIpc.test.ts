@@ -307,7 +307,12 @@ describe('registerIpc', () => {
     });
     expect(deps.pindaiBiangKerokUmum).toHaveBeenCalledWith({
       driveRoot: 'D:\\',
+      pohonTerpindai: expect.objectContaining({
+        path: 'C:\\',
+        ukuranByte: 512,
+      }),
       signal: expect.any(AbortSignal),
+      onProgress: expect.any(Function),
     });
     expect(deps.pindaiPohonStorage).toHaveBeenCalledWith(
       expect.objectContaining({
@@ -351,6 +356,16 @@ describe('registerIpc', () => {
     expect(deps.tutupAplikasiAman).toHaveBeenCalledWith({
       pids: [1234, 5678],
       mode: 'paksa',
+      selfPids: new Set([101, 202]),
+    });
+
+    await expect(invoke(CHANNEL_IPC.tutupAplikasi, [1234], 'paksa', '   ')).rejects.toThrow();
+    await expect(invoke(CHANNEL_IPC.tutupAplikasi, [1234], 'paksa', 'app\0nama')).rejects.toThrow();
+    await invoke(CHANNEL_IPC.tutupAplikasi, [9001], 'halus', 'chrome');
+    expect(deps.tutupAplikasiAman).toHaveBeenLastCalledWith({
+      pids: [9001],
+      mode: 'halus',
+      namaAplikasiDiharapkan: 'chrome',
       selfPids: new Set([101, 202]),
     });
   });
@@ -436,16 +451,19 @@ describe('registerIpc', () => {
     await vi.waitFor(() => expect(signalCleaner).toBeDefined());
     expect(signalCleaner?.aborted).toBe(false);
 
-    await invoke(CHANNEL_IPC.batalkanOperasi);
-    expect(signalCleaner?.aborted).toBe(true);
-    selesaikanCleaner?.();
-    await expect(janjiCleaner).resolves.toMatchObject({ dibatalkan: true });
-
     const janjiDetektif = invoke(CHANNEL_IPC.scanDetektifStorage, 'C:\\');
     await vi.waitFor(() => expect(signalDetektif).toBeDefined());
     expect(signalDetektif?.aborted).toBe(false);
 
-    await invoke(CHANNEL_IPC.batalkanOperasi);
+    // Pembatalan scope cleaner hanya menghentikan cleaner tanpa membatalkan detektif yang berjalan bersamaan
+    await invoke(CHANNEL_IPC.batalkanOperasi, 'cleaner');
+    expect(signalCleaner?.aborted).toBe(true);
+    expect(signalDetektif?.aborted).toBe(false);
+    selesaikanCleaner?.();
+    await expect(janjiCleaner).resolves.toMatchObject({ dibatalkan: true });
+
+    await expect(invoke(CHANNEL_IPC.batalkanOperasi, 'scope-palsu')).rejects.toThrow();
+    await invoke(CHANNEL_IPC.batalkanOperasi, 'detektif');
     expect(signalDetektif?.aborted).toBe(true);
     selesaikanDetektif?.();
     await expect(janjiDetektif).resolves.toMatchObject({ dibatalkan: true });

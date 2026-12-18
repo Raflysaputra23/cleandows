@@ -27,7 +27,14 @@ const CONCURRENCY_DEFAULT = 12;
 const INTERVAL_PROGRESS_MS = 150;
 const MAKS_TOP_APPDATA = 5;
 const EKSTENSI_INSTALLER = new Set(['.exe', '.msi', '.msix', '.zip', '.iso']);
-const NAMA_FILE_MEMORI_SISTEM = new Set(['hiberfil.sys', 'pagefile.sys', 'swapfile.sys']);
+const NAMA_FILE_MEMORI_SISTEM = new Set([
+  'hiberfil.sys',
+  'pagefile.sys',
+  'swapfile.sys',
+  'bootmgr',
+  'bootnxt',
+  'bootsect.bak',
+]);
 
 const SKRIP_DAFTAR_DRIVE = [
   '@([System.IO.DriveInfo]::GetDrives() | Where-Object { $_.DriveType -eq \'Fixed\' -and $_.IsReady } | ForEach-Object {',
@@ -135,6 +142,11 @@ function apakahPathSistemDiPohon(targetPath: string, rootScan: string, envPaths:
     normalisasiPathWindows(path.win32.join(rootScan, 'Program Files')),
     normalisasiPathWindows(path.win32.join(rootScan, 'Program Files (x86)')),
     normalisasiPathWindows(path.win32.join(rootScan, 'ProgramData')),
+    normalisasiPathWindows(path.win32.join(rootScan, '$Recycle.Bin')),
+    normalisasiPathWindows(path.win32.join(rootScan, 'System Volume Information')),
+    normalisasiPathWindows(path.win32.join(rootScan, 'Boot')),
+    normalisasiPathWindows(path.win32.join(rootScan, 'Recovery')),
+    normalisasiPathWindows(path.win32.join(rootScan, 'EFI')),
   ];
 
   for (const induk of daftarIndukTerproteksi) {
@@ -320,9 +332,45 @@ async function periksaFileSistemTunggal(
   }
 }
 
+// Telusuri node pohon hasil pindai untuk menghindari pemindaian ulang folder yang sudah dihitung
+function cariNodeDiPohon(nodeAkar: NodeStorage | undefined, targetPath: string): NodeStorage | null {
+  if (!nodeAkar) {
+    return null;
+  }
+
+  const targetNorm = normalisasiPathWindows(targetPath);
+  if (!targetNorm) {
+    return null;
+  }
+
+  const tumpukan: NodeStorage[] = [nodeAkar];
+  while (tumpukan.length > 0) {
+    const saatIni = tumpukan.pop()!;
+    const saatIniNorm = normalisasiPathWindows(saatIni.path);
+    if (!saatIniNorm) {
+      continue;
+    }
+    if (saatIniNorm === targetNorm) {
+      return saatIni;
+    }
+    const prefix = saatIniNorm.endsWith('\\') ? saatIniNorm : `${saatIniNorm}\\`;
+    if (!targetNorm.startsWith(prefix) || !saatIni.anak?.length) {
+      continue;
+    }
+    for (const anak of saatIni.anak) {
+      if (anak.apakahFolder) {
+        tumpukan.push(anak);
+      }
+    }
+  }
+
+  return null;
+}
+
 async function pindaiFileSistem(
   driveRoot: string,
   signal?: AbortSignal,
+  pohonTerpindai?: NodeStorage,
 ): Promise<ItemBiangKerok[]> {
   const hasil: ItemBiangKerok[] = [];
   const definisiFile: Array<{ nama: string; penjelasan: string }> = [
@@ -381,7 +429,11 @@ async function pindaiFileSistem(
           aksesDitolak: false,
         });
       } else {
-        const statistik = await hitungUkuranFolderAman(winsxsPath, signal);
+        const nodeWinsxsTerpindai = cariNodeDiPohon(pohonTerpindai, winsxsPath);
+        const statistik =
+          nodeWinsxsTerpindai && !nodeWinsxsTerpindai.aksesDitolak
+            ? { ukuranByte: nodeWinsxsTerpindai.ukuranByte, aksesDitolak: false }
+            : await hitungUkuranFolderAman(winsxsPath, signal);
         hasil.push({
           nama: 'Windows\\WinSxS',
           path: winsxsPath,
@@ -409,6 +461,7 @@ async function pindaiFileSistem(
 async function pindaiTopAppData(
   envPaths: EnvPaths,
   signal?: AbortSignal,
+  pohonTerpindai?: NodeStorage,
 ): Promise<NodeStorage[]> {
   const daftarFolderInduk: string[] = [];
   const sudahAda = new Set<string>();
@@ -426,6 +479,23 @@ async function pindaiTopAppData(
   for (const induk of daftarFolderInduk) {
     if (signal?.aborted) {
       break;
+    }
+
+    const nodeIndukTerpindai = cariNodeDiPohon(pohonTerpindai, induk);
+    if (nodeIndukTerpindai && !nodeIndukTerpindai.aksesDitolak && nodeIndukTerpindai.anak) {
+      for (const anak of nodeIndukTerpindai.anak) {
+        if (anak.apakahFolder) {
+          semuaSubfolder.push({
+            nama: anak.nama,
+            path: anak.path,
+            ukuranByte: anak.ukuranByte,
+            apakahFolder: true,
+            aksesDitolak: anak.aksesDitolak,
+            bolehPindahRecycleBin: false,
+          });
+        }
+      }
+      continue;
     }
 
     let dir: fs.Dir;
@@ -468,7 +538,11 @@ async function pindaiTopAppData(
           continue;
         }
 
-        const statistik = await hitungUkuranFolderAman(subPath, signal);
+        const nodeSubTerpindai = cariNodeDiPohon(pohonTerpindai, subPath);
+        const statistik =
+          nodeSubTerpindai && !nodeSubTerpindai.aksesDitolak
+            ? { ukuranByte: nodeSubTerpindai.ukuranByte, aksesDitolak: false }
+            : await hitungUkuranFolderAman(subPath, signal);
         semuaSubfolder.push({
           nama: entri.name,
           path: subPath,
@@ -654,6 +728,8 @@ export async function pindaiBiangKerokUmum(opsi: {
   driveRoot: string;
   envPaths?: EnvPaths;
   signal?: AbortSignal;
+  pohonTerpindai?: NodeStorage;
+  onProgress?: (p: ProgressScan) => void;
 }): Promise<{
   fileSistem: ItemBiangKerok[];
   topAppData: NodeStorage[];
@@ -670,11 +746,27 @@ export async function pindaiBiangKerokUmum(opsi: {
 
   const envPaths = opsi.envPaths ?? ambilEnvPathsWindows();
 
+  opsi.onProgress?.({
+    tahap: 'biang-kerok',
+    labelAktif: 'Menganalisis file sistem & folder AppData...',
+    persen: 94,
+    terhitungByte: opsi.pohonTerpindai?.ukuranByte,
+  });
+
   const [fileSistem, topAppData, installerDownloads] = await Promise.all([
-    pindaiFileSistem(driveSiap, opsi.signal),
-    pindaiTopAppData(envPaths, opsi.signal),
+    pindaiFileSistem(driveSiap, opsi.signal, opsi.pohonTerpindai),
+    pindaiTopAppData(envPaths, opsi.signal, opsi.pohonTerpindai),
     pindaiInstallerDownloads(envPaths, opsi.signal),
   ]);
+
+  if (!opsi.signal?.aborted) {
+    opsi.onProgress?.({
+      tahap: 'biang-kerok',
+      labelAktif: 'Menyelesaikan ringkasan storage...',
+      persen: 100,
+      terhitungByte: opsi.pohonTerpindai?.ukuranByte,
+    });
+  }
 
   return {
     fileSistem,
@@ -685,6 +777,7 @@ export async function pindaiBiangKerokUmum(opsi: {
 
 export async function pindaiPohonStorage(opsi: {
   rootPath: string;
+  totalTerpakaiDriveByte?: number;
   concurrency?: number;
   signal?: AbortSignal;
   onProgress?: (p: ProgressScan) => void;
@@ -725,10 +818,26 @@ export async function pindaiPohonStorage(opsi: {
   }
 
   const semafor = buatSemafor(batasConcurrency);
+  const totalTerpakai =
+    typeof opsi.totalTerpakaiDriveByte === 'number' &&
+    Number.isFinite(opsi.totalTerpakaiDriveByte) &&
+    opsi.totalTerpakaiDriveByte > 0
+      ? opsi.totalTerpakaiDriveByte
+      : undefined;
   let terhitungByteTotal = 0;
   let terakhirProgressMs = 0;
 
-  const laporProgress = (labelAktif: string, paksa = false): void => {
+  const hitungPersenProgres = (selesaiPohon: boolean): number | undefined => {
+    if (!totalTerpakai) {
+      return undefined;
+    }
+    if (selesaiPohon) {
+      return 92;
+    }
+    return Math.min(92, Math.max(2, Math.round((terhitungByteTotal / totalTerpakai) * 92)));
+  };
+
+  const laporProgress = (labelAktif: string, paksa = false, selesaiPohon = false): void => {
     if (!opsi.onProgress) {
       return;
     }
@@ -737,12 +846,16 @@ export async function pindaiPohonStorage(opsi: {
       return;
     }
     terakhirProgressMs = sekarang;
+    const persen = hitungPersenProgres(selesaiPohon);
     opsi.onProgress({
       tahap: 'pohon-storage',
       labelAktif,
       terhitungByte: terhitungByteTotal,
+      ...(persen !== undefined ? { persen } : {}),
     });
   };
+
+  laporProgress(rootSiap, true);
 
   const pindaiFolder = async (nama: string, dirPath: string): Promise<NodeStorage> => {
     if (opsi.signal?.aborted) {
@@ -872,7 +985,7 @@ export async function pindaiPohonStorage(opsi: {
   };
 
   const hasilRoot = await pindaiFolder(namaRoot, rootSiap);
-  laporProgress(rootSiap, true);
+  laporProgress(rootSiap, true, true);
   return hasilRoot;
 }
 

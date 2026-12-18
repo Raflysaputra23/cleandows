@@ -51,3 +51,17 @@ body,
   font-family: "Segoe UI", system-ui, -apple-system, sans-serif;
   -webkit-font-smoothing: antialiased;
 }
+
+@keyframes cleandows-indeterminate {
+  0% {
+    transform: translateX(-100%);
+  }
+  100% {
+    transform: translateX(350%);
+  }
+}
+
+.cleandows-bar-indeterminate {
+  width: 30%;
+  animation: cleandows-indeterminate 1.4s ease-in-out infinite;
+}

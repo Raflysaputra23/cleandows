@@ -5,7 +5,7 @@ import { CHANNEL_IPC } from '../main/registerIpc';
 const cleandowsApi: CleandowsApi = {
   ambilStatusAwal: () => ipcRenderer.invoke(CHANNEL_IPC.ambilStatusAwal),
   mintaModeAdmin: () => ipcRenderer.invoke(CHANNEL_IPC.mintaModeAdmin),
-  batalkanOperasi: () => ipcRenderer.invoke(CHANNEL_IPC.batalkanOperasi),
+  batalkanOperasi: (scope) => ipcRenderer.invoke(CHANNEL_IPC.batalkanOperasi, scope),
   scanSampah: () => ipcRenderer.invoke(CHANNEL_IPC.scanSampah),
   bersihkanSampah: (kategoriIds) => ipcRenderer.invoke(CHANNEL_IPC.bersihkanSampah, kategoriIds),
   daftarDrive: () => ipcRenderer.invoke(CHANNEL_IPC.daftarDrive),
@@ -13,7 +13,8 @@ const cleandowsApi: CleandowsApi = {
   bukaDiExplorer: (targetPath) => ipcRenderer.invoke(CHANNEL_IPC.bukaExplorer, targetPath),
   pindahKeRecycleBin: (targetPath) => ipcRenderer.invoke(CHANNEL_IPC.pindahRecycleBin, targetPath),
   ambilSnapshotRam: () => ipcRenderer.invoke(CHANNEL_IPC.ambilSnapshotRam),
-  tutupAplikasi: (pids, mode) => ipcRenderer.invoke(CHANNEL_IPC.tutupAplikasi, pids, mode),
+  tutupAplikasi: (pids, mode, namaAplikasi) =>
+    ipcRenderer.invoke(CHANNEL_IPC.tutupAplikasi, pids, mode, namaAplikasi),
   daftarStartup: () => ipcRenderer.invoke(CHANNEL_IPC.daftarStartup),
   ubahStatusStartup: (opsi) => ipcRenderer.invoke(CHANNEL_IPC.ubahStatusStartup, opsi),
   onProgressScan: (callback) => {

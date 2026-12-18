@@ -76,9 +76,7 @@ function buatJendelaUtama(devServerUrl: string | undefined): BrowserWindow {
   const originDevValid =
     !app.isPackaged && devServerUrl ? new URL(devServerUrl).origin : undefined;
 
-  jendela.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
-  // Blokir navigasi ke luar origin aplikasi atau file lokal selain bundle UI utama
-  jendela.webContents.on('will-navigate', (event, urlTujuan) => {
+  const apakahUrlAplikasiDiizinkan = (urlTujuan: string): boolean => {
     try {
       const target = new URL(urlTujuan);
       const cocokDev = Boolean(
@@ -91,11 +89,21 @@ function buatJendelaUtama(devServerUrl: string | undefined): BrowserWindow {
       const targetTanpaHashQuery = `${target.protocol}//${target.host}${target.pathname}`.toLowerCase();
       const cocokFileLokal =
         target.protocol === 'file:' && targetTanpaHashQuery === urlHtmlLokalNorm;
-
-      if (!cocokDev && !cocokFileLokal) {
-        event.preventDefault();
-      }
+      return cocokDev || cocokFileLokal;
     } catch {
+      return false;
+    }
+  };
+
+  jendela.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
+  // Blokir navigasi maupun redirect ke luar origin aplikasi atau file lokal selain bundle UI utama
+  jendela.webContents.on('will-navigate', (event, urlTujuan) => {
+    if (!apakahUrlAplikasiDiizinkan(urlTujuan)) {
+      event.preventDefault();
+    }
+  });
+  jendela.webContents.on('will-redirect', (event, urlTujuan) => {
+    if (!apakahUrlAplikasiDiizinkan(urlTujuan)) {
       event.preventDefault();
     }
   });

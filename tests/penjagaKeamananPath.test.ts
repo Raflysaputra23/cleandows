@@ -301,4 +301,46 @@ describe('penjagaKeamananPath', () => {
     const hasilAman = await bolehPindahKeRecycleBin(fileDownloadsAman, envFixture);
     expect(hasilAman).toEqual({ boleh: true });
   });
+
+  it('melindungi folder pribadi di bawah OneDrive, folder sistem root drive, dan file registry hive', () => {
+    const envDenganOneDrive = ambilEnvPathsWindows({
+      USERPROFILE: 'D:\\Akun\\Rafly',
+      LOCALAPPDATA: 'D:\\Akun\\Rafly\\AppData\\Local',
+      APPDATA: 'D:\\Akun\\Rafly\\AppData\\Roaming',
+      OneDrive: 'D:\\Akun\\Rafly\\OneDrive',
+      OneDriveCommercial: 'D:\\Akun\\Rafly\\OneDrive - Kampus',
+      SystemDrive: 'C:',
+      WINDIR: 'C:\\Windows',
+      PROGRAMDATA: 'C:\\ProgramData',
+    });
+
+    const daftarTerproteksi = [
+      'D:\\Akun\\Rafly\\OneDrive',
+      'D:\\Akun\\Rafly\\OneDrive\\Documents\\skripsi-final.docx',
+      'D:\\Akun\\Rafly\\OneDrive\\Desktop\\shortcut.lnk',
+      'D:\\Akun\\Rafly\\OneDrive\\Pictures\\foto.jpg',
+      'D:\\Akun\\Rafly\\OneDrive - Kampus\\Documents\\catatan.pdf',
+      'C:\\$Recycle.Bin\\S-1-5-21\\file.tmp',
+      'D:\\System Volume Information\\tracking.log',
+      'C:\\Boot\\BCD',
+      'C:\\Recovery\\WindowsRE\\Winre.wim',
+      'C:\\EFI\\Microsoft\\Boot\\bootmgfw.efi',
+      'C:\\bootmgr',
+      'D:\\Akun\\Rafly\\NTUSER.DAT',
+      'D:\\Akun\\Rafly\\ntuser.dat.LOG1',
+      'D:\\Akun\\Rafly\\AppData\\Local\\Microsoft\\Windows\\UsrClass.dat',
+      'D:\\Akun\\Rafly\\AppData\\Local\\Microsoft\\Windows\\UsrClass.dat.LOG1',
+    ];
+
+    for (const target of daftarTerproteksi) {
+      expect(apakahPathTerlarang(target, envDenganOneDrive), target).toBe(true);
+    }
+
+    expect(
+      apakahPathTerlarang('D:\\Akun\\Rafly\\OneDrive\\CacheSementara\\lampiran.tmp', envDenganOneDrive),
+    ).toBe(false);
+    expect(
+      apakahPathTerlarang('D:\\Akun\\Rafly\\Downloads\\arsip-kuliah.zip', envDenganOneDrive),
+    ).toBe(false);
+  });
 });

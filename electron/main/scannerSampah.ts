@@ -98,7 +98,7 @@ const SKRIP_RECYCLE_BIN = [
 
 const SKRIP_DELIVERY_OPTIMIZATION = [
   '$items = @(Get-DeliveryOptimizationStatus -ErrorAction Stop)',
-  '$total = ($items | Measure-Object -Property FileSize -Sum).Sum',
+  '$total = ($items | ForEach-Object { if ($null -ne $_.FileSizeInCache) { [int64]$_.FileSizeInCache } elseif ($null -ne $_.FileSize) { [int64]$_.FileSize } else { 0 } } | Measure-Object -Sum).Sum',
   'if ($null -eq $total) { $total = 0 }',
   '[PSCustomObject]@{ totalByte = [int64]$total; jumlahFile = [int64]$items.Count } | ConvertTo-Json -Compress',
 ].join('\n');

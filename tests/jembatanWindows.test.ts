@@ -1,9 +1,11 @@
 import { describe, expect, it, vi } from 'vitest';
 import {
   encodePerintahPowershell,
+  formatPesanErrorPowershell,
   jalankanPowershellJson,
   jalankanPowershellTeks,
   pastikanArray,
+  sanitasiTeksErrorPowershell,
   type ExecFileRunner,
 } from '../electron/main/jembatanWindows';
 
@@ -76,5 +78,28 @@ describe('jembatanWindows', () => {
       runner: mockRunner,
     });
     expect(teks).toBe('DESKTOP\\Rafly');
+  });
+
+  it('mensanitasi command line powershell.exe dan -EncodedCommand pada pesan error', () => {
+    const errorDenganStderr = Object.assign(
+      new Error(
+        'Command failed: powershell.exe -NoProfile -NonInteractive -EncodedCommand SQBFAFMAUwBBAEcARQA=\nAccess denied',
+      ),
+      { stderr: 'Akses ditolak oleh sistem.\r\n' },
+    );
+
+    const pesan = formatPesanErrorPowershell(errorDenganStderr);
+    expect(pesan).toBe('Akses ditolak oleh sistem.');
+    expect(pesan).not.toContain('powershell.exe');
+    expect(pesan).not.toContain('-EncodedCommand');
+    expect(pesan).not.toContain('SQBFAFMAUwBBAEcARQA=');
+
+    const teksBersih = sanitasiTeksErrorPowershell(
+      'Command failed: C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe -NoProfile -EncodedCommand QUJD',
+    );
+    expect(teksBersih).toBe('');
+    expect(formatPesanErrorPowershell(new Error('Command failed: powershell.exe -EncodedCommand QUJD'))).toBe(
+      'Perintah PowerShell gagal dijalankan.',
+    );
   });
 });

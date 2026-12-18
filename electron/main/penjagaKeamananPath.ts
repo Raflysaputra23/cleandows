@@ -10,6 +10,7 @@ export interface EnvPaths {
   windowsDir: string;
   programData: string;
   systemDrive: string;
+  oneDriveDirs?: string[];
 }
 
 export interface DepsFilesystem {
@@ -19,7 +20,26 @@ export interface DepsFilesystem {
 
 const POLA_DRIVE_ONLY = /^[a-zA-Z]:$/;
 const POLA_DRIVE_ROOT = /^[a-z]:\\$/;
-const POLA_FILE_MEMORI_ROOT = /^[a-z]:\\(hiberfil|pagefile|swapfile)\.sys$/;
+const POLA_FOLDER_SISTEM_ROOT =
+  /^[a-z]:\\(\$recycle\.bin|system volume information|boot|recovery|efi)(?:\\|$)/;
+const POLA_FILE_MEMORI_ROOT =
+  /^[a-z]:\\(hiberfil\.sys|pagefile\.sys|swapfile\.sys|bootmgr|bootnxt|bootsect\.bak)$/;
+const NAMA_FOLDER_SISTEM_ROOT = [
+  '$Recycle.Bin',
+  'System Volume Information',
+  'Boot',
+  'Recovery',
+  'EFI',
+];
+const NAMA_FILE_SISTEM_ROOT = [
+  'hiberfil.sys',
+  'pagefile.sys',
+  'swapfile.sys',
+  'bootmgr',
+  'bootnxt',
+  'bootsect.bak',
+];
+const NAMA_FOLDER_PRIBADI_USER = ['Documents', 'Desktop', 'Pictures', 'Videos', 'Music'];
 
 function ambilEnv(sumber: NodeJS.ProcessEnv, ...daftarKunci: string[]): string | undefined {
   for (const kunci of daftarKunci) {
@@ -83,17 +103,20 @@ function apakahAreaSistem(normTarget: string, envPaths: EnvPaths): boolean {
     programDataNorm,
     normalisasiPathWindows(path.win32.join(akarDrive, 'Program Files')),
     normalisasiPathWindows(path.win32.join(akarDrive, 'Program Files (x86)')),
+    ...NAMA_FOLDER_SISTEM_ROOT.map((nama) =>
+      normalisasiPathWindows(path.win32.join(akarDrive, nama)),
+    ),
   ];
 
   if (daftarIndukSistem.some((induk) => apakahSamaAtauDiDalam(induk, normTarget))) {
     return true;
   }
 
-  if (POLA_FILE_MEMORI_ROOT.test(normTarget)) {
+  if (POLA_FOLDER_SISTEM_ROOT.test(normTarget) || POLA_FILE_MEMORI_ROOT.test(normTarget)) {
     return true;
   }
 
-  const daftarFileMemori = ['hiberfil.sys', 'pagefile.sys', 'swapfile.sys'].map((nama) =>
+  const daftarFileMemori = NAMA_FILE_SISTEM_ROOT.map((nama) =>
     normalisasiPathWindows(path.win32.join(akarDrive, nama)),
   );
   return daftarFileMemori.includes(normTarget);
@@ -129,6 +152,23 @@ export function ambilEnvPathsWindows(env?: NodeJS.ProcessEnv): EnvPaths {
   const programData = path.win32.resolve(
     ambilEnv(sumber, 'PROGRAMDATA', 'ALLUSERSPROFILE') ?? path.win32.join(akarDrive, 'ProgramData'),
   );
+  const kandidatOneDrive = [
+    ambilEnv(sumber, 'OneDrive'),
+    ambilEnv(sumber, 'OneDriveConsumer'),
+    ambilEnv(sumber, 'OneDriveCommercial'),
+    path.win32.join(userProfile, 'OneDrive'),
+  ].filter((nilai): nilai is string => Boolean(nilai));
+
+  const seenOneDrive = new Set<string>();
+  const oneDriveDirs: string[] = [];
+  for (const dir of kandidatOneDrive) {
+    const tersolusi = path.win32.resolve(dir);
+    const norm = normalisasiPathWindows(tersolusi);
+    if (norm && !seenOneDrive.has(norm)) {
+      seenOneDrive.add(norm);
+      oneDriveDirs.push(tersolusi);
+    }
+  }
 
   return {
     userProfile,
@@ -138,6 +178,7 @@ export function ambilEnvPathsWindows(env?: NodeJS.ProcessEnv): EnvPaths {
     windowsDir,
     programData,
     systemDrive,
+    oneDriveDirs,
   };
 }
 
@@ -199,6 +240,14 @@ export function apakahPathTerlarang(targetPath: string, envPaths: EnvPaths): boo
   const localAppDataNorm = normalisasiPathWindows(envPaths.localAppData);
   const appDataNorm = normalisasiPathWindows(envPaths.appData);
 
+  const kandidatOneDrive =
+    envPaths.oneDriveDirs && envPaths.oneDriveDirs.length > 0
+      ? envPaths.oneDriveDirs
+      : [path.win32.join(envPaths.userProfile, 'OneDrive')];
+  const daftarOneDriveNorm = kandidatOneDrive
+    .map((dir) => normalisasiPathWindows(dir))
+    .filter(Boolean);
+
   // Prefix yang dilarang mutlak beserta seluruh subfoldernya
   const daftarPrefixTerlarang = [
     'c:\\windows\\system32',
@@ -213,18 +262,36 @@ export function apakahPathTerlarang(targetPath: string, envPaths: EnvPaths): boo
     normalisasiPathWindows(path.win32.join(windowsNorm, 'Prefetch')),
     normalisasiPathWindows(path.win32.join(akarDrive, 'Program Files')),
     normalisasiPathWindows(path.win32.join(akarDrive, 'Program Files (x86)')),
-    normalisasiPathWindows(path.win32.join(userProfileNorm, 'Documents')),
-    normalisasiPathWindows(path.win32.join(userProfileNorm, 'Desktop')),
-    normalisasiPathWindows(path.win32.join(userProfileNorm, 'Pictures')),
-    normalisasiPathWindows(path.win32.join(userProfileNorm, 'Videos')),
-    normalisasiPathWindows(path.win32.join(userProfileNorm, 'Music')),
+    ...NAMA_FOLDER_SISTEM_ROOT.map((nama) =>
+      normalisasiPathWindows(path.win32.join(akarDrive, nama)),
+    ),
+    ...NAMA_FOLDER_PRIBADI_USER.map((nama) =>
+      normalisasiPathWindows(path.win32.join(userProfileNorm, nama)),
+    ),
+    ...daftarOneDriveNorm.flatMap((oneDriveNorm) =>
+      NAMA_FOLDER_PRIBADI_USER.map((nama) =>
+        normalisasiPathWindows(path.win32.join(oneDriveNorm, nama)),
+      ),
+    ),
   ];
 
   if (daftarPrefixTerlarang.some((induk) => apakahSamaAtauDiDalam(induk, norm))) {
     return true;
   }
 
-  if (POLA_FILE_MEMORI_ROOT.test(norm)) {
+  if (POLA_FOLDER_SISTEM_ROOT.test(norm) || POLA_FILE_MEMORI_ROOT.test(norm)) {
+    return true;
+  }
+
+  const namaBase = path.win32.basename(norm);
+  const indukLangsung = normalisasiPathWindows(path.win32.dirname(norm));
+  if (
+    namaBase === 'ntuser.dat' ||
+    namaBase === 'usrclass.dat' ||
+    (indukLangsung === userProfileNorm && namaBase.startsWith('ntuser.dat.')) ||
+    (indukLangsung === normalisasiPathWindows(path.win32.join(localAppDataNorm, 'Microsoft', 'Windows')) &&
+      namaBase.startsWith('usrclass.dat.'))
+  ) {
     return true;
   }
 
@@ -240,9 +307,10 @@ export function apakahPathTerlarang(targetPath: string, envPaths: EnvPaths): boo
     normalisasiPathWindows(path.win32.join(userProfileNorm, 'AppData')),
     normalisasiPathWindows(path.win32.join(userProfileNorm, 'AppData', 'LocalLow')),
     normalisasiPathWindows(path.win32.join(userProfileNorm, 'Downloads')),
-    normalisasiPathWindows(path.win32.join(akarDrive, 'hiberfil.sys')),
-    normalisasiPathWindows(path.win32.join(akarDrive, 'pagefile.sys')),
-    normalisasiPathWindows(path.win32.join(akarDrive, 'swapfile.sys')),
+    ...daftarOneDriveNorm,
+    ...NAMA_FILE_SISTEM_ROOT.map((nama) =>
+      normalisasiPathWindows(path.win32.join(akarDrive, nama)),
+    ),
   ]);
 
   const indukUserProfile = normalisasiPathWindows(path.win32.dirname(userProfileNorm));

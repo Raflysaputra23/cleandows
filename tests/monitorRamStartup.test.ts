@@ -234,6 +234,20 @@ describe('monitorRamStartup', () => {
     expect(tolakCampuran.status).toBe('ditolak');
     expect(runnerCampuran).toHaveBeenCalledTimes(1);
     expect(decodeCommand(runnerCampuran.mock.calls[0][1])).not.toContain('CloseMainWindow');
+
+    const runnerPidReuse = vi.fn<ExecFileRunner>().mockResolvedValue({
+      stdout: JSON.stringify([{ Id: 5001, ProcessName: 'python', SessionId: 1 }]),
+      stderr: '',
+    });
+    const tolakPidReuse = await tutupAplikasiAman({
+      pids: [5001],
+      mode: 'paksa',
+      namaAplikasiDiharapkan: 'chrome',
+      deps: { runner: runnerPidReuse },
+    });
+    expect(tolakPidReuse.status).toBe('ditolak');
+    expect(runnerPidReuse).toHaveBeenCalledTimes(1);
+    expect(decodeCommand(runnerPidReuse.mock.calls[0][1])).not.toContain('Stop-Process');
   });
 
   it('memvalidasi seluruh amanProcs dan guard fail-closed sebelum CloseMainWindow pada mode halus', async () => {

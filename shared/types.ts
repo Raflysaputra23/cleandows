@@ -95,6 +95,7 @@ export interface RingkasanBersihSampah {
   totalDibebaskanByte: number;
   totalFileDihapus: number;
   totalFileDilewati: number;
+  dibatalkan?: boolean;
 }
 
 export interface ItemBiangKerok {
@@ -184,10 +185,12 @@ export interface ItemStartup {
   bisaDiubah: boolean;
 }
 
+export type ScopeOperasi = 'cleaner' | 'detektif';
+
 export interface CleandowsApi {
   ambilStatusAwal(): Promise<StatusAwalAplikasi>;
   mintaModeAdmin(): Promise<HasilRelaunchAdmin>;
-  batalkanOperasi(): Promise<void>;
+  batalkanOperasi(scope?: ScopeOperasi): Promise<void>;
   scanSampah(): Promise<RingkasanScanSampah>;
   bersihkanSampah(kategoriIds: KategoriSampahId[]): Promise<RingkasanBersihSampah>;
   daftarDrive(): Promise<InfoDrive[]>;
@@ -195,7 +198,11 @@ export interface CleandowsApi {
   bukaDiExplorer(targetPath: string): Promise<void>;
   pindahKeRecycleBin(targetPath: string): Promise<{ berhasil: boolean; alasan?: string }>;
   ambilSnapshotRam(): Promise<{ infoRam: InfoRam; daftarGrup: GrupProsesRam[] }>;
-  tutupAplikasi(pids: number[], mode: 'halus' | 'paksa'): Promise<HasilTutupAplikasi>;
+  tutupAplikasi(
+    pids: number[],
+    mode: 'halus' | 'paksa',
+    namaAplikasi?: string,
+  ): Promise<HasilTutupAplikasi>;
   daftarStartup(): Promise<ItemStartup[]>;
   ubahStatusStartup(opsi: {
     id: string;
