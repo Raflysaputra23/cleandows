@@ -1,0 +1,11 @@
+appId: com.rafly.cleandows
+productName: Cleandows
+directories:
+  output: release
+files:
+  - dist/**
+  - dist-electron/**
+  - package.json
+win:
+  target:
+    - dir
