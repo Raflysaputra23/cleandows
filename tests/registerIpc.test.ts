@@ -1,0 +1,513 @@
+import { describe, expect, it, vi } from 'vitest';
+import type {
+  HasilDetektifStorage,
+  InfoDrive,
+  KategoriSampahId,
+  ProgressScan,
+  RingkasanBersihSampah,
+  RingkasanScanSampah,
+  SumberStartup,
+} from '../shared/types';
+import {
+  CHANNEL_IPC,
+  daftarHandlerIpc,
+  type IpcMainLike,
+  type IpcServices,
+} from '../electron/main/registerIpc';
+
+type HandlerUji = (event: unknown, ...args: unknown[]) => unknown;
+
+function buatHarnessIpc(override?: Partial<IpcServices>) {
+  const handlers = new Map<string, HandlerUji>();
+  const ipcMain: IpcMainLike = {
+    handle(channel, listener) {
+      handlers.set(channel, listener as HandlerUji);
+    },
+  };
+
+  const mockDriveC: InfoDrive = {
+    huruf: 'C',
+    root: 'C:\\',
+    label: 'Windows',
+    totalByte: 500_000,
+    terpakaiByte: 200_000,
+    bebasByte: 300_000,
+  };
+
+  const hasilScanDefault: RingkasanScanSampah = {
+    kategori: [],
+    browserAktif: [],
+    totalByteSiapBersih: 0,
+    waktuScanMs: 12,
+    dibatalkan: false,
+  };
+
+  const hasilBersihDefault: RingkasanBersihSampah = {
+    hasilPerKategori: [],
+    totalDibebaskanByte: 0,
+    totalFileDihapus: 0,
+    totalFileDilewati: 0,
+  };
+
+  const biangKerokDefault: HasilDetektifStorage['biangKerok'] = {
+    fileSistem: [],
+    topAppData: [],
+    installerDownloads: [],
+  };
+
+  const pohonDefault: HasilDetektifStorage['pohonRoot'] = {
+    nama: 'C:\\',
+    path: 'C:\\',
+    ukuranByte: 0,
+    apakahFolder: true,
+    aksesDitolak: false,
+    bolehPindahRecycleBin: false,
+    anak: [],
+  };
+
+  const deps: IpcServices = {
+    cekStatusAdmin: vi.fn(async () => ({ isAdmin: false, username: 'PC\\Rafly' })),
+    mintaModeAdmin: vi.fn(async () => ({
+      status: 'diluncurkan' as const,
+      pesan: 'Cleandows sedang dibuka ulang dalam Mode Admin.',
+    })),
+    reacquireSingleInstanceLock: vi.fn(() => true),
+    ambilSelfPids: vi.fn(() => new Set([101, 202])),
+    pindaiSemuaSampah: vi.fn(async () => hasilScanDefault),
+    bersihkanKategoriTerpilih: vi.fn(async () => hasilBersihDefault),
+    daftarDriveLokal: vi.fn(async () => [mockDriveC]),
+    pindaiBiangKerokUmum: vi.fn(async () => biangKerokDefault),
+    pindaiPohonStorage: vi.fn(async () => pohonDefault),
+    bukaItemDiExplorer: vi.fn(async () => {}),
+    pindahItemKeRecycleBin: vi.fn(async () => ({ berhasil: true })),
+    ambilSnapshotRam: vi.fn(async () => ({
+      infoRam: {
+        totalByte: 1000,
+        terpakaiByte: 400,
+        tersediaByte: 600,
+        persentaseTerpakai: 40,
+      },
+      daftarGrup: [],
+    })),
+    tutupAplikasiAman: vi.fn(async () => ({
+      status: 'ditutup' as const,
+      pesan: 'Aplikasi berhasil ditutup.',
+    })),
+    daftarAplikasiStartup: vi.fn(async () => []),
+    ubahStatusStartup: vi.fn(async () => ({ berhasil: true })),
+    ...override,
+  };
+
+  daftarHandlerIpc(ipcMain, deps);
+
+  const send = vi.fn();
+  const fakeEvent = {
+    sender: {
+      send,
+      isDestroyed: () => false,
+    },
+  };
+
+  const invoke = async (channel: string, ...args: unknown[]) => {
+    const handler = handlers.get(channel);
+    if (!handler) {
+      throw new Error(`Handler tidak terdaftar: ${channel}`);
+    }
+    return handler(fakeEvent, ...args);
+  };
+
+  return { handlers, deps, send, invoke };
+}
+
+describe('registerIpc', () => {
+  it('mendaftarkan seluruh 13 channel allowlist dan mengembalikan status awal', async () => {
+    const { handlers, invoke } = buatHarnessIpc();
+    expect(handlers.size).toBe(13);
+
+    const status = await invoke(CHANNEL_IPC.ambilStatusAwal);
+    expect(status).toEqual({
+      modeAdmin: { isAdmin: false, username: 'PC\\Rafly' },
+      driveC: {
+        huruf: 'C',
+        root: 'C:\\',
+        label: 'Windows',
+        totalByte: 500_000,
+        terpakaiByte: 200_000,
+        bebasByte: 300_000,
+      },
+    });
+  });
+
+  it('mengembalikan driveC null saat daftarDriveLokal gagal', async () => {
+    const { invoke } = buatHarnessIpc({
+      daftarDriveLokal: vi.fn(async () => {
+        throw new Error('drive gagal dibaca');
+      }),
+    });
+
+    const status = await invoke(CHANNEL_IPC.ambilStatusAwal);
+    expect(status).toEqual({
+      modeAdmin: { isAdmin: false, username: 'PC\\Rafly' },
+      driveC: null,
+    });
+  });
+
+  it('cleaner:bersihkan menolak payload non-array, kosong, atau kategoriId ilegal tanpa memanggil service', async () => {
+    const { deps, invoke } = buatHarnessIpc();
+
+    const daftarPayloadIlegal: unknown[] = [
+      undefined,
+      null,
+      'user-temp',
+      {},
+      [],
+      ['../etc'],
+      ['arbitrary-id'],
+      ['__proto__'],
+      ['toString'],
+      ['user-temp', 'ilegal'],
+      [123],
+    ];
+
+    for (const payload of daftarPayloadIlegal) {
+      await expect(invoke(CHANNEL_IPC.bersihkanSampah, payload)).rejects.toThrow();
+    }
+
+    expect(deps.bersihkanKategoriTerpilih).not.toHaveBeenCalled();
+  });
+
+  it('cleaner:bersihkan meneruskan kategoriId valid dan mengirim event progressBersih', async () => {
+    const progressContoh: ProgressScan = {
+      tahap: 'aman-user',
+      labelAktif: 'File Sementara User',
+      persen: 50,
+    };
+    const { deps, send, invoke } = buatHarnessIpc({
+      cekStatusAdmin: vi.fn(async () => ({ isAdmin: true, username: 'PC\\Admin' })),
+      bersihkanKategoriTerpilih: vi.fn(async (opsi) => {
+        opsi.onProgress?.(progressContoh);
+        return {
+          hasilPerKategori: [],
+          totalDibebaskanByte: 1024,
+          totalFileDihapus: 2,
+          totalFileDilewati: 0,
+        };
+      }),
+    });
+
+    const idsValid: KategoriSampahId[] = ['user-temp', 'dev-vscode'];
+    const hasil = await invoke(CHANNEL_IPC.bersihkanSampah, idsValid);
+
+    expect(hasil).toMatchObject({ totalDibebaskanByte: 1024, totalFileDihapus: 2 });
+    expect(deps.bersihkanKategoriTerpilih).toHaveBeenCalledWith(
+      expect.objectContaining({
+        kategoriIds: ['user-temp', 'dev-vscode'],
+        isAdmin: true,
+        signal: expect.any(AbortSignal),
+      }),
+    );
+    expect(send).toHaveBeenCalledWith(CHANNEL_IPC.progressBersih, progressContoh);
+  });
+
+  it('detektif:pindahRecycleBin dan detektif:bukaExplorer menolak payload tidak sah serta meneruskan penolakan guard', async () => {
+    const { deps, invoke } = buatHarnessIpc({
+      pindahItemKeRecycleBin: vi.fn(async () => ({
+        berhasil: false,
+        alasan: 'File sistem Windows tidak boleh dipindahkan ke Recycle Bin.',
+      })),
+    });
+
+    const pathIlegal: unknown[] = [
+      undefined,
+      null,
+      42,
+      '',
+      '   ',
+      'sub\\file.txt',
+      '../file.txt',
+      'C:relatif.txt',
+      'C:\\file\0.txt',
+      '\\\\server\\share\\x',
+      '\\/server/share/x',
+      '//server/share/x',
+      'C:\\folder\\..\\Windows\\System32\\cmd.exe',
+    ];
+
+    for (const target of pathIlegal) {
+      await expect(invoke(CHANNEL_IPC.pindahRecycleBin, target)).rejects.toThrow();
+      await expect(invoke(CHANNEL_IPC.bukaExplorer, target)).rejects.toThrow();
+    }
+
+    expect(deps.pindahItemKeRecycleBin).not.toHaveBeenCalled();
+    expect(deps.bukaItemDiExplorer).not.toHaveBeenCalled();
+
+    const hasilTolak = await invoke(
+      CHANNEL_IPC.pindahRecycleBin,
+      'C:\\Windows\\System32\\cmd.exe',
+    );
+    expect(hasilTolak).toEqual({
+      berhasil: false,
+      alasan: 'File sistem Windows tidak boleh dipindahkan ke Recycle Bin.',
+    });
+
+    await invoke(CHANNEL_IPC.bukaExplorer, 'D:\\Downloads\\arsip.zip');
+    expect(deps.bukaItemDiExplorer).toHaveBeenCalledWith('D:\\Downloads\\arsip.zip');
+  });
+
+  it('detektif:scan menolak driveRoot kosong/UNC/relatif dan meneruskan AbortSignal saat valid', async () => {
+    const progressContoh: ProgressScan = {
+      tahap: 'pohon-storage',
+      labelAktif: 'C:\\Users',
+      terhitungByte: 512,
+    };
+    const { deps, send, invoke } = buatHarnessIpc({
+      pindaiPohonStorage: vi.fn(async (opsi) => {
+        opsi.onProgress?.(progressContoh);
+        return {
+          nama: 'C:\\',
+          path: 'C:\\',
+          ukuranByte: 512,
+          apakahFolder: true,
+          aksesDitolak: false,
+          bolehPindahRecycleBin: false,
+          anak: [],
+        };
+      }),
+    });
+
+    const driveIlegal: unknown[] = [
+      '',
+      '   ',
+      null,
+      'sub\\dir',
+      'C:\\Users',
+      'C:\\\0',
+      '\\\\server\\share',
+      '\\/server/share',
+      '//server/share',
+      '../C:',
+    ];
+
+    for (const drive of driveIlegal) {
+      await expect(invoke(CHANNEL_IPC.scanDetektifStorage, drive)).rejects.toThrow();
+    }
+
+    expect(deps.pindaiBiangKerokUmum).not.toHaveBeenCalled();
+    expect(deps.pindaiPohonStorage).not.toHaveBeenCalled();
+
+    const hasil = await invoke(CHANNEL_IPC.scanDetektifStorage, 'd:/');
+    expect(hasil).toMatchObject({
+      driveRoot: 'D:\\',
+      dibatalkan: false,
+    });
+    expect(deps.pindaiBiangKerokUmum).toHaveBeenCalledWith({
+      driveRoot: 'D:\\',
+      signal: expect.any(AbortSignal),
+    });
+    expect(deps.pindaiPohonStorage).toHaveBeenCalledWith(
+      expect.objectContaining({
+        rootPath: 'D:\\',
+        signal: expect.any(AbortSignal),
+      }),
+    );
+    expect(send).toHaveBeenCalledWith(CHANNEL_IPC.progressScan, progressContoh);
+  });
+
+  it('ram:tutupAplikasi menolak pids kosong/negatif/desimal/non-array atau mode tidak valid', async () => {
+    const { deps, invoke } = buatHarnessIpc();
+
+    const kasusIlegal: Array<[unknown, unknown]> = [
+      [[], 'halus'],
+      [[-1], 'halus'],
+      [[0], 'halus'],
+      [[12.5], 'halus'],
+      [['123'], 'halus'],
+      [null, 'halus'],
+      [123, 'halus'],
+      [[1234], 'bunuh'],
+      [[1234], undefined],
+      [[1234, Number.NaN], 'paksa'],
+    ];
+
+    for (const [pids, mode] of kasusIlegal) {
+      await expect(invoke(CHANNEL_IPC.tutupAplikasi, pids, mode)).rejects.toThrow();
+    }
+
+    expect(deps.tutupAplikasiAman).not.toHaveBeenCalled();
+
+    const hasil = await invoke(CHANNEL_IPC.tutupAplikasi, [1234, 5678], 'paksa');
+    expect(hasil).toEqual({ status: 'ditutup', pesan: 'Aplikasi berhasil ditutup.' });
+    expect(deps.tutupAplikasiAman).toHaveBeenCalledWith({
+      pids: [1234, 5678],
+      mode: 'paksa',
+      selfPids: new Set([101, 202]),
+    });
+  });
+
+  it('startup:ubahStatus menolak sumber di luar SumberStartup, namaNilai kosong, atau aktif non-boolean', async () => {
+    const { deps, invoke } = buatHarnessIpc();
+
+    const kasusIlegal: unknown[] = [
+      null,
+      'invalid',
+      [],
+      { id: '1', sumber: 'toString', namaNilai: 'App', aktif: true },
+      { id: '1', sumber: '__proto__', namaNilai: 'App', aktif: true },
+      { id: '1', sumber: 'unknown', namaNilai: 'App', aktif: true },
+      { id: '1', sumber: 'hkcu-run', namaNilai: '', aktif: true },
+      { id: '1', sumber: 'hkcu-run', namaNilai: '   ', aktif: true },
+      { id: '1', sumber: 'hkcu-run', namaNilai: 123, aktif: true },
+      { id: '1', sumber: 'hkcu-run', namaNilai: 'App', aktif: 'true' },
+      { id: '1', sumber: 'hkcu-run', namaNilai: 'App', aktif: 1 },
+      { id: 99, sumber: 'hkcu-run', namaNilai: 'App', aktif: true },
+    ];
+
+    for (const payload of kasusIlegal) {
+      await expect(invoke(CHANNEL_IPC.ubahStatusStartup, payload)).rejects.toThrow();
+    }
+
+    expect(deps.ubahStatusStartup).not.toHaveBeenCalled();
+
+    const sumberValid: SumberStartup = 'hkcu-run';
+    const hasil = await invoke(CHANNEL_IPC.ubahStatusStartup, {
+      id: 'hkcu-run:OneDrive',
+      sumber: sumberValid,
+      namaNilai: 'OneDrive',
+      aktif: false,
+    });
+    expect(hasil).toEqual({ berhasil: true });
+    expect(deps.ubahStatusStartup).toHaveBeenCalledWith({
+      id: 'hkcu-run:OneDrive',
+      sumber: 'hkcu-run',
+      namaNilai: 'OneDrive',
+      aktif: false,
+      isAdmin: false,
+    });
+  });
+
+  it('app:batalkanOperasi memicu AbortSignal pada operasi cleaner:scan dan detektif:scan yang sedang berjalan', async () => {
+    let signalCleaner: AbortSignal | undefined;
+    let selesaikanCleaner: (() => void) | undefined;
+
+    let signalDetektif: AbortSignal | undefined;
+    let selesaikanDetektif: (() => void) | undefined;
+
+    const { invoke } = buatHarnessIpc({
+      pindaiSemuaSampah: vi.fn(
+        (opsi) =>
+          new Promise<RingkasanScanSampah>((resolve) => {
+            signalCleaner = opsi.signal;
+            selesaikanCleaner = () =>
+              resolve({
+                kategori: [],
+                browserAktif: [],
+                totalByteSiapBersih: 0,
+                waktuScanMs: 5,
+                dibatalkan: Boolean(opsi.signal?.aborted),
+              });
+          }),
+      ),
+      pindaiBiangKerokUmum: vi.fn(
+        (opsi) =>
+          new Promise<HasilDetektifStorage['biangKerok']>((resolve) => {
+            signalDetektif = opsi.signal;
+            selesaikanDetektif = () =>
+              resolve({ fileSistem: [], topAppData: [], installerDownloads: [] });
+          }),
+      ),
+    });
+
+    const janjiCleaner = invoke(CHANNEL_IPC.scanSampah);
+    await vi.waitFor(() => expect(signalCleaner).toBeDefined());
+    expect(signalCleaner?.aborted).toBe(false);
+
+    await invoke(CHANNEL_IPC.batalkanOperasi);
+    expect(signalCleaner?.aborted).toBe(true);
+    selesaikanCleaner?.();
+    await expect(janjiCleaner).resolves.toMatchObject({ dibatalkan: true });
+
+    const janjiDetektif = invoke(CHANNEL_IPC.scanDetektifStorage, 'C:\\');
+    await vi.waitFor(() => expect(signalDetektif).toBeDefined());
+    expect(signalDetektif?.aborted).toBe(false);
+
+    await invoke(CHANNEL_IPC.batalkanOperasi);
+    expect(signalDetektif?.aborted).toBe(true);
+    selesaikanDetektif?.();
+    await expect(janjiDetektif).resolves.toMatchObject({ dibatalkan: true });
+  });
+
+  it('app:mintaModeAdmin memanggil reacquireSingleInstanceLock hanya saat status bukan diluncurkan', async () => {
+    const skenarioGagal = buatHarnessIpc({
+      mintaModeAdmin: vi.fn(async () => ({
+        status: 'dibatalkan' as const,
+        pesan: 'Mode Admin dibatalkan.',
+      })),
+    });
+    const hasilBatal = await skenarioGagal.invoke(CHANNEL_IPC.mintaModeAdmin);
+    expect(hasilBatal).toMatchObject({ status: 'dibatalkan' });
+    expect(skenarioGagal.deps.reacquireSingleInstanceLock).toHaveBeenCalledTimes(1);
+
+    const skenarioError = buatHarnessIpc({
+      mintaModeAdmin: vi.fn(async () => ({
+        status: 'gagal' as const,
+        pesan: 'Gagal meluncurkan.',
+      })),
+    });
+    await skenarioError.invoke(CHANNEL_IPC.mintaModeAdmin);
+    expect(skenarioError.deps.reacquireSingleInstanceLock).toHaveBeenCalledTimes(1);
+
+    const skenarioSukses = buatHarnessIpc({
+      mintaModeAdmin: vi.fn(async () => ({
+        status: 'diluncurkan' as const,
+        pesan: 'Cleandows sedang dibuka ulang dalam Mode Admin.',
+      })),
+    });
+    await skenarioSukses.invoke(CHANNEL_IPC.mintaModeAdmin);
+    expect(skenarioSukses.deps.reacquireSingleInstanceLock).not.toHaveBeenCalled();
+  });
+
+  it('meneruskan selfPids ke ram:ambilSnapshot dan status isAdmin ke startup:daftar', async () => {
+    const { deps, invoke } = buatHarnessIpc({
+      cekStatusAdmin: vi.fn(async () => ({ isAdmin: true, username: 'PC\\Admin' })),
+    });
+
+    await invoke(CHANNEL_IPC.ambilSnapshotRam);
+    expect(deps.ambilSnapshotRam).toHaveBeenCalledWith({
+      selfPids: new Set([101, 202]),
+    });
+
+    await invoke(CHANNEL_IPC.daftarStartup);
+    expect(deps.daftarAplikasiStartup).toHaveBeenCalledWith({ isAdmin: true });
+  });
+
+  it('signalAplikasi ikut membatalkan operasi aktif saat aplikasi ditutup', async () => {
+    const batalAplikasi = new AbortController();
+    let signalOperasi: AbortSignal | undefined;
+    let selesaikan: (() => void) | undefined;
+
+    const { invoke } = buatHarnessIpc({
+      signalAplikasi: batalAplikasi.signal,
+      pindaiSemuaSampah: vi.fn(
+        (opsi) =>
+          new Promise<RingkasanScanSampah>((resolve) => {
+            signalOperasi = opsi.signal;
+            selesaikan = () =>
+              resolve({
+                kategori: [],
+                browserAktif: [],
+                totalByteSiapBersih: 0,
+                waktuScanMs: 1,
+                dibatalkan: Boolean(opsi.signal?.aborted),
+              });
+          }),
+      ),
+    });
+
+    const janji = invoke(CHANNEL_IPC.scanSampah);
+    await vi.waitFor(() => expect(signalOperasi).toBeDefined());
+    batalAplikasi.abort();
+    expect(signalOperasi?.aborted).toBe(true);
+    selesaikan?.();
+    await expect(janji).resolves.toMatchObject({ dibatalkan: true });
+  });
+});

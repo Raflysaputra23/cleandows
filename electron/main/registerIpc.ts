@@ -1,0 +1,421 @@
+import type {
+  GrupProsesRam,
+  HasilDetektifStorage,
+  HasilRelaunchAdmin,
+  HasilTutupAplikasi,
+  InfoDrive,
+  InfoRam,
+  ItemStartup,
+  KategoriSampahId,
+  ProgressScan,
+  RingkasanBersihSampah,
+  RingkasanScanSampah,
+  StatusAwalAplikasi,
+  StatusModeAdmin,
+  SumberStartup,
+} from '../../shared/types';
+
+export const CHANNEL_IPC = {
+  ambilStatusAwal: 'app:ambilStatusAwal',
+  mintaModeAdmin: 'app:mintaModeAdmin',
+  batalkanOperasi: 'app:batalkanOperasi',
+  scanSampah: 'cleaner:scan',
+  bersihkanSampah: 'cleaner:bersihkan',
+  daftarDrive: 'detektif:daftarDrive',
+  scanDetektifStorage: 'detektif:scan',
+  bukaExplorer: 'detektif:bukaExplorer',
+  pindahRecycleBin: 'detektif:pindahRecycleBin',
+  ambilSnapshotRam: 'ram:ambilSnapshot',
+  tutupAplikasi: 'ram:tutupAplikasi',
+  daftarStartup: 'startup:daftar',
+  ubahStatusStartup: 'startup:ubahStatus',
+  progressScan: 'event:progressScan',
+  progressBersih: 'event:progressBersih',
+} as const;
+
+export interface IpcEventLike {
+  sender?: {
+    send: (channel: string, payload: ProgressScan) => void;
+    isDestroyed?: () => boolean;
+  };
+}
+
+export interface IpcMainLike {
+  handle: (
+    channel: string,
+    listener: (event: IpcEventLike, ...args: unknown[]) => unknown,
+  ) => void;
+}
+
+export interface IpcServices {
+  cekStatusAdmin: () => Promise<StatusModeAdmin>;
+  mintaModeAdmin: () => Promise<HasilRelaunchAdmin>;
+  reacquireSingleInstanceLock?: () => boolean | void;
+  ambilSelfPids?: () => ReadonlySet<number>;
+  signalAplikasi?: AbortSignal;
+  pindaiSemuaSampah: (opsi: {
+    isAdmin: boolean;
+    signal?: AbortSignal;
+    onProgress?: (p: ProgressScan) => void;
+  }) => Promise<RingkasanScanSampah>;
+  bersihkanKategoriTerpilih: (opsi: {
+    kategoriIds: KategoriSampahId[];
+    isAdmin: boolean;
+    signal?: AbortSignal;
+    onProgress?: (p: ProgressScan) => void;
+  }) => Promise<RingkasanBersihSampah>;
+  daftarDriveLokal: () => Promise<InfoDrive[]>;
+  pindaiBiangKerokUmum: (opsi: {
+    driveRoot: string;
+    signal?: AbortSignal;
+  }) => Promise<HasilDetektifStorage['biangKerok']>;
+  pindaiPohonStorage: (opsi: {
+    rootPath: string;
+    signal?: AbortSignal;
+    onProgress?: (p: ProgressScan) => void;
+  }) => Promise<HasilDetektifStorage['pohonRoot']>;
+  bukaItemDiExplorer: (targetPath: string) => Promise<void>;
+  pindahItemKeRecycleBin: (targetPath: string) => Promise<{ berhasil: boolean; alasan?: string }>;
+  ambilSnapshotRam: (opsi?: {
+    selfPids?: ReadonlySet<number>;
+  }) => Promise<{ infoRam: InfoRam; daftarGrup: GrupProsesRam[] }>;
+  tutupAplikasiAman: (opsi: {
+    pids: number[];
+    mode: 'halus' | 'paksa';
+    selfPids?: ReadonlySet<number>;
+  }) => Promise<HasilTutupAplikasi>;
+  daftarAplikasiStartup: (opsi: { isAdmin: boolean }) => Promise<ItemStartup[]>;
+  ubahStatusStartup: (opsi: {
+    id: string;
+    sumber: SumberStartup;
+    namaNilai: string;
+    aktif: boolean;
+    isAdmin: boolean;
+  }) => Promise<{ berhasil: boolean; alasan?: string }>;
+}
+
+const DAFTAR_KATEGORI_VALID = new Set<string>([
+  'user-temp',
+  'recycle-bin',
+  'thumbnail-cache',
+  'directx-shader',
+  'user-wer-dumps',
+  'browser-cache',
+  'win-temp',
+  'windows-update',
+  'delivery-optimization',
+  'system-logs-dumps',
+  'dev-npm',
+  'dev-pip',
+  'dev-yarn',
+  'dev-pnpm',
+  'dev-composer',
+  'dev-gradle',
+  'dev-nuget',
+  'dev-vscode',
+]);
+
+const DAFTAR_SUMBER_STARTUP_VALID = new Set<string>([
+  'hkcu-run',
+  'hkcu-folder',
+  'hklm-run',
+  'hklm-run32',
+  'hklm-folder',
+]);
+
+const POLA_DRIVE_ROOT_LOKAL = /^[a-zA-Z]:[\\/]?$/;
+const POLA_PATH_ABSOLUT_WINDOWS = /^[a-zA-Z]:[\\/]/;
+const POLA_SEGMEN_TRAVERSAL = /(?:^|[\\/])\.\.(?:[\\/]|$)/;
+
+function kirimProgress(event: IpcEventLike | undefined, channel: string, payload: ProgressScan): void {
+  if (!event?.sender || event.sender.isDestroyed?.()) {
+    return;
+  }
+  event.sender.send(channel, payload);
+}
+
+function validasiKategoriIds(raw: unknown): KategoriSampahId[] {
+  if (!Array.isArray(raw) || raw.length === 0) {
+    throw new Error('Daftar kategori pembersihan tidak boleh kosong.');
+  }
+
+  const hasil: KategoriSampahId[] = [];
+  for (const item of raw) {
+    if (typeof item !== 'string' || !DAFTAR_KATEGORI_VALID.has(item)) {
+      throw new Error('Terdapat ID kategori pembersihan yang tidak valid.');
+    }
+    hasil.push(item as KategoriSampahId);
+  }
+  return hasil;
+}
+
+function validasiDriveRoot(raw: unknown): string {
+  if (typeof raw !== 'string' || raw.includes('\0')) {
+    throw new Error('Path drive root tidak valid.');
+  }
+  const bersih = raw.trim();
+  if (
+    !bersih ||
+    bersih.replace(/\//g, '\\').startsWith('\\\\') ||
+    !POLA_DRIVE_ROOT_LOKAL.test(bersih)
+  ) {
+    throw new Error('Drive root harus berupa huruf drive lokal yang valid (misalnya C:\\).');
+  }
+  return `${bersih[0].toUpperCase()}:\\`;
+}
+
+function validasiPathAbsolutLokal(raw: unknown): string {
+  if (typeof raw !== 'string' || raw.includes('\0')) {
+    throw new Error('Path target tidak valid.');
+  }
+  const bersih = raw.trim();
+  if (
+    !bersih ||
+    bersih.replace(/\//g, '\\').startsWith('\\\\') ||
+    !POLA_PATH_ABSOLUT_WINDOWS.test(bersih) ||
+    POLA_SEGMEN_TRAVERSAL.test(bersih)
+  ) {
+    throw new Error('Path target harus berupa path absolut Windows lokal tanpa traversal.');
+  }
+  return bersih;
+}
+
+function validasiArgumenTutupAplikasi(
+  rawPids: unknown,
+  rawMode: unknown,
+): { pids: number[]; mode: 'halus' | 'paksa' } {
+  if (
+    !Array.isArray(rawPids) ||
+    rawPids.length === 0 ||
+    rawPids.some((pid) => typeof pid !== 'number' || !Number.isInteger(pid) || pid <= 0)
+  ) {
+    throw new Error('Daftar PID aplikasi harus berupa array integer positif yang tidak kosong.');
+  }
+
+  if (rawMode !== 'halus' && rawMode !== 'paksa') {
+    throw new Error('Mode penutupan aplikasi tidak valid.');
+  }
+
+  return {
+    pids: [...(rawPids as number[])],
+    mode: rawMode,
+  };
+}
+
+function validasiPayloadStartup(raw: unknown): {
+  id: string;
+  sumber: SumberStartup;
+  namaNilai: string;
+  aktif: boolean;
+} {
+  if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) {
+    throw new Error('Payload perubahan startup tidak valid.');
+  }
+
+  const data = raw as Record<string, unknown>;
+  if (typeof data.sumber !== 'string' || !DAFTAR_SUMBER_STARTUP_VALID.has(data.sumber)) {
+    throw new Error('Sumber startup tidak valid.');
+  }
+  if (typeof data.namaNilai !== 'string' || data.namaNilai.trim().length === 0) {
+    throw new Error('Nama entri startup tidak boleh kosong.');
+  }
+  if (typeof data.aktif !== 'boolean') {
+    throw new Error('Status aktif startup harus berupa boolean.');
+  }
+  if (data.id !== undefined && typeof data.id !== 'string') {
+    throw new Error('ID entri startup tidak valid.');
+  }
+
+  const sumber = data.sumber as SumberStartup;
+  return {
+    id: typeof data.id === 'string' ? data.id : `${sumber}:${data.namaNilai}`,
+    sumber,
+    namaNilai: data.namaNilai,
+    aktif: data.aktif,
+  };
+}
+
+export function daftarHandlerIpc(ipcMain: IpcMainLike, deps: IpcServices): void {
+  let controllerAktif: AbortController | null = null;
+  let cacheStatusAdmin: StatusModeAdmin | null = null;
+
+  const ambilStatusAdmin = async (): Promise<StatusModeAdmin> => {
+    if (!cacheStatusAdmin) {
+      cacheStatusAdmin = await deps.cekStatusAdmin();
+    }
+    return cacheStatusAdmin;
+  };
+
+  // Kaitkan operasi aktif ke signal aplikasi agar penutupan jendela langsung menghentikan scan/clean
+  const jalankanDenganAbort = async <T>(
+    tugas: (controller: AbortController) => Promise<T>,
+  ): Promise<T> => {
+    controllerAktif?.abort();
+    const controller = new AbortController();
+    controllerAktif = controller;
+
+    const signalAplikasi = deps.signalAplikasi;
+    const tanganiTutupAplikasi = () => controller.abort();
+    if (signalAplikasi) {
+      if (signalAplikasi.aborted) {
+        controller.abort();
+      } else {
+        signalAplikasi.addEventListener('abort', tanganiTutupAplikasi, { once: true });
+      }
+    }
+
+    try {
+      return await tugas(controller);
+    } finally {
+      signalAplikasi?.removeEventListener('abort', tanganiTutupAplikasi);
+      if (controllerAktif === controller) {
+        controllerAktif = null;
+      }
+    }
+  };
+
+  ipcMain.handle(CHANNEL_IPC.ambilStatusAwal, async (): Promise<StatusAwalAplikasi> => {
+    const modeAdmin = await ambilStatusAdmin();
+    let driveC: InfoDrive | null = null;
+
+    try {
+      const daftarDrive = await deps.daftarDriveLokal();
+      driveC =
+        daftarDrive.find((drive) => drive.huruf.toUpperCase() === 'C') ??
+        daftarDrive[0] ??
+        null;
+    } catch {
+      driveC = null;
+    }
+
+    return { modeAdmin, driveC };
+  });
+
+  ipcMain.handle(CHANNEL_IPC.mintaModeAdmin, async (): Promise<HasilRelaunchAdmin> => {
+    try {
+      const hasil = await deps.mintaModeAdmin();
+      if (hasil.status !== 'diluncurkan') {
+        deps.reacquireSingleInstanceLock?.();
+      }
+      return hasil;
+    } catch (err) {
+      deps.reacquireSingleInstanceLock?.();
+      throw err;
+    }
+  });
+
+  ipcMain.handle(CHANNEL_IPC.batalkanOperasi, async (): Promise<void> => {
+    controllerAktif?.abort();
+  });
+
+  ipcMain.handle(CHANNEL_IPC.scanSampah, async (event): Promise<RingkasanScanSampah> => {
+    return jalankanDenganAbort(async (controller) => {
+      const statusAdmin = await ambilStatusAdmin();
+      return deps.pindaiSemuaSampah({
+        isAdmin: statusAdmin.isAdmin,
+        signal: controller.signal,
+        onProgress: (progress) => kirimProgress(event, CHANNEL_IPC.progressScan, progress),
+      });
+    });
+  });
+
+  ipcMain.handle(
+    CHANNEL_IPC.bersihkanSampah,
+    async (event, rawKategoriIds): Promise<RingkasanBersihSampah> => {
+      const kategoriIds = validasiKategoriIds(rawKategoriIds);
+      return jalankanDenganAbort(async (controller) => {
+        const statusAdmin = await ambilStatusAdmin();
+        return deps.bersihkanKategoriTerpilih({
+          kategoriIds,
+          isAdmin: statusAdmin.isAdmin,
+          signal: controller.signal,
+          onProgress: (progress) => kirimProgress(event, CHANNEL_IPC.progressBersih, progress),
+        });
+      });
+    },
+  );
+
+  ipcMain.handle(CHANNEL_IPC.daftarDrive, async (): Promise<InfoDrive[]> => {
+    return deps.daftarDriveLokal();
+  });
+
+  ipcMain.handle(
+    CHANNEL_IPC.scanDetektifStorage,
+    async (event, rawDriveRoot): Promise<HasilDetektifStorage> => {
+      const driveRoot = validasiDriveRoot(rawDriveRoot);
+      return jalankanDenganAbort(async (controller) => {
+        try {
+          const [biangKerok, pohonRoot] = await Promise.all([
+            deps.pindaiBiangKerokUmum({
+              driveRoot,
+              signal: controller.signal,
+            }),
+            deps.pindaiPohonStorage({
+              rootPath: driveRoot,
+              signal: controller.signal,
+              onProgress: (progress) => kirimProgress(event, CHANNEL_IPC.progressScan, progress),
+            }),
+          ]);
+
+          return {
+            driveRoot,
+            biangKerok,
+            pohonRoot,
+            dibatalkan: controller.signal.aborted,
+          };
+        } catch (err) {
+          controller.abort();
+          throw err;
+        }
+      });
+    },
+  );
+
+  ipcMain.handle(CHANNEL_IPC.bukaExplorer, async (_event, rawTargetPath): Promise<void> => {
+    const targetPath = validasiPathAbsolutLokal(rawTargetPath);
+    await deps.bukaItemDiExplorer(targetPath);
+  });
+
+  ipcMain.handle(
+    CHANNEL_IPC.pindahRecycleBin,
+    async (_event, rawTargetPath): Promise<{ berhasil: boolean; alasan?: string }> => {
+      const targetPath = validasiPathAbsolutLokal(rawTargetPath);
+      return deps.pindahItemKeRecycleBin(targetPath);
+    },
+  );
+
+  ipcMain.handle(CHANNEL_IPC.ambilSnapshotRam, async () => {
+    return deps.ambilSnapshotRam({
+      selfPids: deps.ambilSelfPids?.(),
+    });
+  });
+
+  ipcMain.handle(
+    CHANNEL_IPC.tutupAplikasi,
+    async (_event, rawPids, rawMode): Promise<HasilTutupAplikasi> => {
+      const { pids, mode } = validasiArgumenTutupAplikasi(rawPids, rawMode);
+      return deps.tutupAplikasiAman({
+        pids,
+        mode,
+        selfPids: deps.ambilSelfPids?.(),
+      });
+    },
+  );
+
+  ipcMain.handle(CHANNEL_IPC.daftarStartup, async (): Promise<ItemStartup[]> => {
+    const statusAdmin = await ambilStatusAdmin();
+    return deps.daftarAplikasiStartup({ isAdmin: statusAdmin.isAdmin });
+  });
+
+  ipcMain.handle(
+    CHANNEL_IPC.ubahStatusStartup,
+    async (_event, rawPayload): Promise<{ berhasil: boolean; alasan?: string }> => {
+      const payload = validasiPayloadStartup(rawPayload);
+      const statusAdmin = await ambilStatusAdmin();
+      return deps.ubahStatusStartup({
+        ...payload,
+        isAdmin: statusAdmin.isAdmin,
+      });
+    },
+  );
+}

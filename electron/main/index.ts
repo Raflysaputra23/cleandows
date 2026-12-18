@@ -1,0 +1,145 @@
+import path from 'node:path';
+import { app, BrowserWindow, ipcMain } from 'electron';
+import {
+  bukaItemDiExplorer,
+  daftarDriveLokal,
+  pindahItemKeRecycleBin,
+  pindaiBiangKerokUmum,
+  pindaiPohonStorage,
+} from './detektifStorage';
+import { cekStatusAdmin, mintaModeAdmin } from './modeAdmin';
+import {
+  ambilSnapshotRam,
+  daftarAplikasiStartup,
+  tutupAplikasiAman,
+  ubahStatusStartup,
+} from './monitorRamStartup';
+import { bersihkanKategoriTerpilih } from './pembersihSampah';
+import { daftarHandlerIpc } from './registerIpc';
+import { pindaiSemuaSampah } from './scannerSampah';
+
+let jendelaUtama: BrowserWindow | null = null;
+const batalAplikasi = new AbortController();
+
+function validasiUrlDevServer(kandidat: string | undefined): string | undefined {
+  if (!kandidat) {
+    return undefined;
+  }
+
+  try {
+    const url = new URL(kandidat.trim());
+    const hostValid = url.hostname === 'localhost' || url.hostname === '127.0.0.1';
+    if (url.protocol !== 'http:' || !hostValid || url.username || url.password) {
+      return undefined;
+    }
+    return url.toString();
+  } catch {
+    return undefined;
+  }
+}
+
+function ambilDevServerUrl(): string | undefined {
+  if (app.isPackaged) {
+    return undefined;
+  }
+
+  const argDevUrl = process.argv.find((arg) => arg.startsWith('--dev-url='));
+  const kandidat = argDevUrl
+    ? argDevUrl.slice('--dev-url='.length)
+    : process.env.VITE_DEV_SERVER_URL;
+  return validasiUrlDevServer(kandidat);
+}
+
+function ambilSelfPids(): ReadonlySet<number> {
+  return new Set([process.pid, ...app.getAppMetrics().map((metric) => metric.pid)]);
+}
+
+function buatJendelaUtama(devServerUrl: string | undefined): BrowserWindow {
+  const jendela = new BrowserWindow({
+    width: 1120,
+    height: 720,
+    minWidth: 920,
+    minHeight: 620,
+    autoHideMenuBar: true,
+    title: 'Cleandows',
+    webPreferences: {
+      preload: path.join(__dirname, '../preload/index.js'),
+      contextIsolation: true,
+      nodeIntegration: false,
+      sandbox: true,
+    },
+  });
+
+  jendela.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
+
+  jendela.on('closed', () => {
+    if (jendelaUtama === jendela) {
+      jendelaUtama = null;
+    }
+  });
+
+  if (!app.isPackaged && devServerUrl) {
+    void jendela.loadURL(devServerUrl);
+  } else {
+    void jendela.loadFile(path.join(__dirname, '../../dist/index.html'));
+  }
+
+  return jendela;
+}
+
+const dapatLock = app.requestSingleInstanceLock();
+if (!dapatLock) {
+  app.quit();
+} else {
+  const devServerUrl = ambilDevServerUrl();
+
+  app.on('second-instance', () => {
+    if (!jendelaUtama) {
+      return;
+    }
+    if (jendelaUtama.isMinimized()) {
+      jendelaUtama.restore();
+    }
+    jendelaUtama.focus();
+  });
+
+  app.on('before-quit', () => {
+    batalAplikasi.abort();
+  });
+
+  app.on('window-all-closed', () => {
+    batalAplikasi.abort();
+    app.quit();
+  });
+
+  void app.whenReady().then(() => {
+    daftarHandlerIpc(ipcMain, {
+      cekStatusAdmin: () => cekStatusAdmin(),
+      mintaModeAdmin: () =>
+        mintaModeAdmin({
+          isPackaged: app.isPackaged,
+          execPath: process.execPath,
+          appPath: app.getAppPath(),
+          devServerUrl,
+          releaseSingleInstanceLock: () => app.releaseSingleInstanceLock(),
+          quit: () => app.quit(),
+        }),
+      reacquireSingleInstanceLock: () => app.requestSingleInstanceLock(),
+      ambilSelfPids,
+      signalAplikasi: batalAplikasi.signal,
+      pindaiSemuaSampah: (opsi) => pindaiSemuaSampah(opsi),
+      bersihkanKategoriTerpilih: (opsi) => bersihkanKategoriTerpilih(opsi),
+      daftarDriveLokal: () => daftarDriveLokal(),
+      pindaiBiangKerokUmum: (opsi) => pindaiBiangKerokUmum(opsi),
+      pindaiPohonStorage: (opsi) => pindaiPohonStorage(opsi),
+      bukaItemDiExplorer: (targetPath) => bukaItemDiExplorer(targetPath),
+      pindahItemKeRecycleBin: (targetPath) => pindahItemKeRecycleBin(targetPath),
+      ambilSnapshotRam: (opsi) => ambilSnapshotRam(opsi),
+      tutupAplikasiAman: (opsi) => tutupAplikasiAman(opsi),
+      daftarAplikasiStartup: (opsi) => daftarAplikasiStartup(opsi),
+      ubahStatusStartup: (opsi) => ubahStatusStartup(opsi),
+    });
+
+    jendelaUtama = buatJendelaUtama(devServerUrl);
+  });
+}
