@@ -1,0 +1,80 @@
+import { describe, expect, it, vi } from 'vitest';
+import {
+  encodePerintahPowershell,
+  jalankanPowershellJson,
+  jalankanPowershellTeks,
+  pastikanArray,
+  type ExecFileRunner,
+} from '../electron/main/jembatanWindows';
+
+describe('jembatanWindows', () => {
+  it('menyertakan OutputEncoding UTF8 dan mengenkode UTF-16LE base64 secara presisi', () => {
+    const skripAsli = "Get-Item -LiteralPath 'C:\\Users\\Rafly\\Folder Baru\\Berkas 测试.txt'";
+    const hasilBase64 = encodePerintahPowershell(skripAsli);
+    const hasilDecode = Buffer.from(hasilBase64, 'base64').toString('utf16le');
+
+    expect(hasilDecode).toContain('[Console]::OutputEncoding = [System.Text.Encoding]::UTF8;');
+    expect(hasilDecode.endsWith(skripAsli)).toBe(true);
+    expect(hasilBase64).toBe(Buffer.from(hasilDecode, 'utf16le').toString('base64'));
+  });
+
+  it('memanggil powershell.exe dengan -EncodedCommand tanpa interpolasi shell mentah', async () => {
+    const skrip = "Get-ChildItem -LiteralPath 'D:\\Data Uji\\Folder Spasi\\测试' | ConvertTo-Json";
+    const mockRunner = vi.fn<ExecFileRunner>().mockResolvedValue({
+      stdout: '{"nama":"ok"}',
+      stderr: '',
+    });
+
+    const hasil = await jalankanPowershellJson<{ nama: string }>(skrip, {
+      timeoutMs: 5000,
+      runner: mockRunner,
+    });
+
+    expect(hasil).toEqual({ nama: 'ok' });
+    expect(mockRunner).toHaveBeenCalledTimes(1);
+
+    const [file, args, options] = mockRunner.mock.calls[0];
+    expect(file).toBe('powershell.exe');
+    expect(args[0]).toBe('-NoProfile');
+    expect(args[1]).toBe('-NonInteractive');
+    expect(args[2]).toBe('-EncodedCommand');
+    expect(args[3]).toBe(encodePerintahPowershell(skrip));
+    expect(options?.windowsHide).toBe(true);
+    expect(options?.timeout).toBe(5000);
+    expect(options?.maxBuffer).toBeGreaterThanOrEqual(16 * 1024 * 1024);
+
+    const decodeArg = Buffer.from(args[3], 'base64').toString('utf16le');
+    expect(decodeArg).toContain('D:\\Data Uji\\Folder Spasi\\测试');
+  });
+
+  it('menormalisasi data 0, 1, dan banyak item lewat pastikanArray serta stdout kosong menjadi null', async () => {
+    expect(pastikanArray(null)).toEqual([]);
+    expect(pastikanArray(undefined)).toEqual([]);
+    expect(pastikanArray({ id: 1 })).toEqual([{ id: 1 }]);
+
+    const daftarAwal = [{ id: 1 }, { id: 2 }];
+    expect(pastikanArray(daftarAwal)).toBe(daftarAwal);
+
+    const runnerKosong = vi.fn<ExecFileRunner>().mockResolvedValue({
+      stdout: '   \r\n',
+      stderr: '',
+    });
+
+    const hasilKosong = await jalankanPowershellJson<unknown>('Get-Item C:\\tidak-ada', {
+      runner: runnerKosong,
+    });
+    expect(hasilKosong).toBeNull();
+  });
+
+  it('mengembalikan teks bersih pada jalankanPowershellTeks', async () => {
+    const mockRunner = vi.fn<ExecFileRunner>().mockResolvedValue({
+      stdout: '\uFEFF  DESKTOP\\Rafly  \r\n',
+      stderr: '',
+    });
+
+    const teks = await jalankanPowershellTeks('[Security.Principal.WindowsIdentity]::GetCurrent().Name', {
+      runner: mockRunner,
+    });
+    expect(teks).toBe('DESKTOP\\Rafly');
+  });
+});
