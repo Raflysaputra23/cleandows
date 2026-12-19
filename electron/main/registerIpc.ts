@@ -15,25 +15,10 @@ import type {
   StatusModeAdmin,
   SumberStartup,
 } from '../../shared/types';
+import { CHANNEL_IPC } from '../../shared/channelIpc';
 import { pindaiMultiDriveStorage } from './detektifStorage';
 
-export const CHANNEL_IPC = {
-  ambilStatusAwal: 'app:ambilStatusAwal',
-  mintaModeAdmin: 'app:mintaModeAdmin',
-  batalkanOperasi: 'app:batalkanOperasi',
-  scanSampah: 'cleaner:scan',
-  bersihkanSampah: 'cleaner:bersihkan',
-  daftarDrive: 'detektif:daftarDrive',
-  scanDetektifStorage: 'detektif:scan',
-  bukaExplorer: 'detektif:bukaExplorer',
-  pindahRecycleBin: 'detektif:pindahRecycleBin',
-  ambilSnapshotRam: 'ram:ambilSnapshot',
-  tutupAplikasi: 'ram:tutupAplikasi',
-  daftarStartup: 'startup:daftar',
-  ubahStatusStartup: 'startup:ubahStatus',
-  progressScan: 'event:progressScan',
-  progressBersih: 'event:progressBersih',
-} as const;
+export { CHANNEL_IPC };
 
 export interface IpcEventLike {
   sender?: {

@@ -1,4 +1,7 @@
+import fs from 'node:fs';
+import path from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
+import { CHANNEL_IPC as CHANNEL_IPC_SHARED } from '../shared/channelIpc';
 import type {
   HasilDetektifStorage,
   HasilRelaunchAdmin,
@@ -768,5 +771,16 @@ describe('registerIpc', () => {
     expect(r1).toEqual(r2);
     expect(harnessUac.deps.mintaModeAdmin).toHaveBeenCalledTimes(1);
     expect(harnessUac.deps.reacquireSingleInstanceLock).toHaveBeenCalledTimes(1);
+  });
+
+  it('menjaga CHANNEL_IPC bersumber dari shared/channelIpc dan preload bebas modul main maupun Node.js', () => {
+    expect(CHANNEL_IPC).toBe(CHANNEL_IPC_SHARED);
+
+    const sumberPreload = fs.readFileSync(
+      path.resolve(process.cwd(), 'electron/preload/index.ts'),
+      'utf8',
+    );
+    expect(sumberPreload).not.toMatch(/from\s+['"][^'"]*\/main\//);
+    expect(sumberPreload).not.toMatch(/['"]node:/);
   });
 });

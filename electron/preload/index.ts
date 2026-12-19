@@ -1,6 +1,6 @@
 import { contextBridge, ipcRenderer, type IpcRendererEvent } from 'electron';
 import type { CleandowsApi, ProgressScan } from '../../shared/types';
-import { CHANNEL_IPC } from '../main/registerIpc';
+import { CHANNEL_IPC } from '../../shared/channelIpc';
 
 const cleandowsApi: CleandowsApi = {
   ambilStatusAwal: () => ipcRenderer.invoke(CHANNEL_IPC.ambilStatusAwal),
