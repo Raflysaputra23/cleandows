@@ -42,6 +42,14 @@ Aplikasi desktop **Windows 10 / Windows 11** interaktif untuk membersihkan sampa
 
 ---
 
+## Batasan Sistem
+- **Khusus Windows 10 / Windows 11 (64-bit):** Aplikasi ini **belum mendukung Linux maupun macOS** karena mengandalkan Windows PowerShell, API Win32, Registry `StartupApproved`, elevasi UAC, serta struktur path dan sistem berkas NTFS Windows.
+- **Kebutuhan Mode Admin (UAC):** Pembersihan kategori Area Sistem (Windows Temp, Windows Update, Delivery Optimization, System Logs/Dumps), akses sebagian folder sistem terlindungi di Detektif Storage, penutupan aplikasi berelevasi, serta pengaturan startup `HKLM` memerlukan **Mode Admin**.
+- **File Sedang Dipakai & Grace Period:** File atau cache yang sedang dikunci proses aktif (termasuk browser yang masih berjalan) serta file sementara di `Temp` yang berusia `<= 5 menit` otomatis dilewati demi stabilitas aplikasi yang sedang berjalan.
+- **Target Packaging:** Perintah `npm run dist:dir` menghasilkan folder aplikasi portabel di `release/win-unpacked/Cleandows.exe` (`target: dir`) tanpa *code signing* sertifikat digital maupun installer NSIS bawaan.
+
+---
+
 ## Instalasi & Penggunaan
 
 ```powershell
