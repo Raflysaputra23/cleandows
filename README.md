@@ -1,13 +1,13 @@
 # Cleandows
 
-Aplikasi desktop **Windows 10 / Windows 11** interaktif untuk membersihkan sampah sistem yang aman dihapus, memantau penumpuk kapasitas penyimpanan lintas drive, serta memantau penggunaan RAM dan aplikasi Startup — dibangun dengan **Electron**, **React**, **TypeScript**, dan **Tailwind CSS**.
+Aplikasi desktop **Windows 10 / Windows 11** interaktif untuk membersihkan sampah sistem yang aman dihapus, memantau penumpuk kapasitas penyimpanan lintas drive, serta memantau penggunaan RAM dan aplikasi Startup dibangun dengan **Electron**, **React**, **TypeScript**, dan **Tailwind CSS**.
 
 ---
 
 ## Fitur Utama
 
 ### 1. Cleaner Aman
-- **Area User & Area Sistem (Mode Admin):** Memindai dan membersihkan file sementara Windows/User, Recycle Bin, Thumbnail Cache, DirectX Shader Cache, laporan crash/dump WER, cache browser (Chrome, Edge, Brave, Opera, Firefox — **hanya folder cache**, bukan cookies/login/bookmark), Windows Update Cache, Delivery Optimization, dan System Logs/Dumps.
+- **Area User & Area Sistem (Mode Admin):** Memindai dan membersihkan file sementara Windows/User, Recycle Bin, Thumbnail Cache, DirectX Shader Cache, laporan crash/dump WER, cache browser (Chrome, Edge, Brave, Opera, Firefox **hanya folder cache**, bukan cookies/login/bookmark), Windows Update Cache, Delivery Optimization, dan System Logs/Dumps.
 - **Dev Cache (Opsional):** Mendeteksi cache tool developer (`npm`, `pip`, `yarn`, `pnpm`, `composer`, `gradle`, `nuget`, `VS Code`) secara *opt-in* (tidak pernah tercentang otomatis) lengkap dengan keterangan konsekuensinya.
 - **Mode Normal & Mode Admin (UAC):** Kategori area sistem otomatis terkunci saat Mode Normal dan dapat dibuka dengan relaunch **Mode Admin** melalui prompt UAC Windows.
 
@@ -69,8 +69,6 @@ npm run dev
 - **`npm test`** — Menjalankan seluruh unit test dengan Vitest.
 - **`npm run build`** — Mem-build bundle frontend (`dist/`) dan Electron (`dist-electron/`).
 - **`npm run dist:dir`** — Mem-build dan mengemas aplikasi desktop Windows siap pakai ke `release/win-unpacked/Cleandows.exe`.
-
-> **Catatan Pengujian Junction:** Sebagian unit test di `tests/` membuat NTFS directory junction sementara; jalankan terminal dengan izin yang mendukung pembuatan junction di Windows bila diperlukan.
 
 ---
 
