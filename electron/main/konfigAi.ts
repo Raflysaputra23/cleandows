@@ -66,9 +66,43 @@ function cekIpv4Terlarang(ip: string): boolean {
   return false;
 }
 
-function cekHostTerlarangSsrf(hostname: string): boolean {
+function cekIpV6Terlarang(ip: string): boolean {
+  if (ip.startsWith(':')) {
+    return true;
+  }
+  const bagian = ip.split(':');
+  const g0 = Number.parseInt(bagian[0] ?? '', 16);
+  if (Number.isNaN(g0) || g0 < 0x2000 || g0 > 0x3fff) {
+    return true;
+  }
+  if (g0 === 0x2002) {
+    return true;
+  }
+  if (g0 === 0x2001) {
+    const segKedua = bagian[1] ?? '';
+    const g1 = segKedua === '' ? 0 : Number.parseInt(segKedua, 16);
+    if (Number.isNaN(g1) || g1 === 0x0db8 || g1 === 0x0000) {
+      return true;
+    }
+  }
+  return false;
+}
+
+export function cekIpTerlarangSsrf(ip: string): boolean {
+  const bersih = ip.trim().toLowerCase().replace(/^\[/, '').replace(/\]$/, '');
+  const versiIp = net.isIP(bersih);
+  if (versiIp === 4) {
+    return cekIpv4Terlarang(bersih);
+  }
+  if (versiIp === 6) {
+    return cekIpV6Terlarang(bersih);
+  }
+  return true;
+}
+
+export function cekHostTerlarangSsrf(hostname: string): boolean {
   const bersih = hostname.trim().toLowerCase().replace(/^\[/, '').replace(/\]$/, '');
-  if (!bersih) {
+  if (!bersih || bersih.endsWith('.') || bersih.includes('..')) {
     return true;
   }
 
@@ -82,25 +116,8 @@ function cekHostTerlarangSsrf(hostname: string): boolean {
     return true;
   }
 
-  const versiIp = net.isIP(bersih);
-  if (versiIp === 4) {
-    return cekIpv4Terlarang(bersih);
-  }
-  if (versiIp === 6) {
-    if (bersih === '::' || bersih === '::1') {
-      return true;
-    }
-    if (/^fe[89ab][0-9a-f]?:/i.test(bersih) || bersih.startsWith('fc') || bersih.startsWith('fd')) {
-      return true;
-    }
-    if (bersih.startsWith('::ffff:')) {
-      const v4Bagian = bersih.slice('::ffff:'.length);
-      if (net.isIPv4(v4Bagian)) {
-        return cekIpv4Terlarang(v4Bagian);
-      }
-      return true;
-    }
-    return false;
+  if (net.isIP(bersih) !== 0) {
+    return cekIpTerlarangSsrf(bersih);
   }
 
   return !bersih.includes('.');
@@ -249,11 +266,13 @@ export async function ambilKonfigAiInternal(deps?: KonfigAiDeps): Promise<Konfig
     return buatKonfigDefault();
   }
 
+  let konfigUtuh = true;
   let provider: ProviderAi = 'gemini';
   try {
     provider = validasiProviderAi(mentah.provider);
   } catch {
     provider = 'gemini';
+    konfigUtuh = false;
   }
 
   let model = provider === 'gemini' ? MODEL_DEFAULT_GEMINI : MODEL_DEFAULT_OPENAI;
@@ -264,14 +283,23 @@ export async function ambilKonfigAiInternal(deps?: KonfigAiDeps): Promise<Konfig
   }
 
   let baseUrl = provider === 'gemini' ? BASE_URL_GEMINI : BASE_URL_OPENAI_DEFAULT;
-  try {
-    baseUrl = validasiBaseUrlAi(provider, mentah.baseUrl);
-  } catch {
-    baseUrl = provider === 'gemini' ? BASE_URL_GEMINI : BASE_URL_OPENAI_DEFAULT;
+  if (
+    provider === 'openai-compatible' &&
+    (typeof mentah.baseUrl !== 'string' || mentah.baseUrl.trim() === '')
+  ) {
+    konfigUtuh = false;
+  } else {
+    try {
+      baseUrl = validasiBaseUrlAi(provider, mentah.baseUrl);
+    } catch {
+      baseUrl = provider === 'gemini' ? BASE_URL_GEMINI : BASE_URL_OPENAI_DEFAULT;
+      konfigUtuh = false;
+    }
   }
 
   let apiKey: string | null = null;
   if (
+    konfigUtuh &&
     typeof mentah.apiKeyTerenkripsiBase64 === 'string' &&
     mentah.apiKeyTerenkripsiBase64.length > 0 &&
     safeStorage.isEncryptionAvailable()
@@ -313,6 +341,8 @@ export async function ambilKonfigAiPublik(deps?: KonfigAiDeps): Promise<KonfigAi
   };
 }
 
+const antreanSimpanKonfig = new Map<string, Promise<unknown>>();
+
 export async function simpanKonfigAi(
   input: InputSimpanKonfigAi,
   deps?: KonfigAiDeps,
@@ -323,59 +353,84 @@ export async function simpanKonfigAi(
   const { userDataDir, safeStorage } = await ambilDepsElectron(deps);
   const filePath = path.join(userDataDir, NAMA_FILE_KONFIG);
 
-  let enkripsiLama = '';
-  let petunjukLama = '';
-  let providerLama: unknown;
-  let baseUrlLama = '';
+  const sebelumnya = antreanSimpanKonfig.get(filePath) ?? Promise.resolve();
+  const operasi = sebelumnya
+    .catch(() => {})
+    .then(async (): Promise<KonfigAiPublik> => {
+      let enkripsiLama = '';
+      let petunjukLama = '';
+      let originSama = false;
+      try {
+        const teksLama = await fs.promises.readFile(filePath, 'utf8');
+        const jsonLamaRaw = JSON.parse(teksLama) as unknown;
+        if (jsonLamaRaw !== null && typeof jsonLamaRaw === 'object' && !Array.isArray(jsonLamaRaw)) {
+          const jsonLama = jsonLamaRaw as DataFileKonfigAi;
+          const providerLamaValid = validasiProviderAi(jsonLama.provider);
+          const baseUrlLamaMentah =
+            typeof jsonLama.baseUrl === 'string' ? jsonLama.baseUrl.trim() : '';
+          if (providerLamaValid !== 'openai-compatible' || baseUrlLamaMentah !== '') {
+            const baseUrlLamaValid = validasiBaseUrlAi(providerLamaValid, jsonLama.baseUrl);
+            originSama =
+              providerLamaValid === provider &&
+              ambilOriginUrl(baseUrlLamaValid) === ambilOriginUrl(baseUrl);
+            if (originSama) {
+              if (typeof jsonLama.apiKeyTerenkripsiBase64 === 'string') {
+                enkripsiLama = jsonLama.apiKeyTerenkripsiBase64;
+              }
+              if (typeof jsonLama.petunjukApiKey === 'string') {
+                petunjukLama = jsonLama.petunjukApiKey;
+              }
+            }
+          }
+        }
+      } catch {
+        // Abaikan bila berkas lama belum ada atau rusak agar fail-closed
+      }
+
+      let enkripsiFinal = originSama ? enkripsiLama : '';
+      let petunjukFinal = originSama ? petunjukLama : '';
+
+      if (input.hapusApiKey === true) {
+        enkripsiFinal = '';
+        petunjukFinal = '';
+      } else if (typeof input.apiKey === 'string' && input.apiKey.trim() !== '') {
+        const keyBersih = validasiApiKeyAi(input.apiKey);
+        if (!safeStorage.isEncryptionAvailable()) {
+          throw new Error(
+            'Enkripsi sistem Windows (DPAPI) tidak tersedia untuk menyimpan API key dengan aman.',
+          );
+        }
+        enkripsiFinal = safeStorage.encryptString(keyBersih).toString('base64');
+        petunjukFinal = buatPetunjukKey(keyBersih);
+      }
+
+      const payloadSimpan = {
+        provider,
+        model,
+        baseUrl,
+        ...(enkripsiFinal ? { apiKeyTerenkripsiBase64: enkripsiFinal } : {}),
+        ...(enkripsiFinal && petunjukFinal ? { petunjukApiKey: petunjukFinal } : {}),
+      };
+
+      await fs.promises.mkdir(userDataDir, { recursive: true });
+      const tmpPath = `${filePath}.${process.pid}.${Date.now()}.tmp`;
+      try {
+        await fs.promises.writeFile(tmpPath, JSON.stringify(payloadSimpan, null, 2), 'utf8');
+        await fs.promises.rename(tmpPath, filePath);
+      } catch (err) {
+        await fs.promises.unlink(tmpPath).catch(() => {});
+        throw err;
+      }
+
+      return ambilKonfigAiPublik(deps);
+    });
+
+  antreanSimpanKonfig.set(filePath, operasi);
   try {
-    const teksLama = await fs.promises.readFile(filePath, 'utf8');
-    const jsonLama = JSON.parse(teksLama) as DataFileKonfigAi;
-    providerLama = jsonLama.provider;
-    baseUrlLama =
-      typeof jsonLama.baseUrl === 'string'
-        ? jsonLama.baseUrl
-        : providerLama === 'gemini'
-          ? BASE_URL_GEMINI
-          : BASE_URL_OPENAI_DEFAULT;
-    if (typeof jsonLama.apiKeyTerenkripsiBase64 === 'string') {
-      enkripsiLama = jsonLama.apiKeyTerenkripsiBase64;
+    return await operasi;
+  } finally {
+    if (antreanSimpanKonfig.get(filePath) === operasi) {
+      antreanSimpanKonfig.delete(filePath);
     }
-    if (typeof jsonLama.petunjukApiKey === 'string') {
-      petunjukLama = jsonLama.petunjukApiKey;
-    }
-  } catch {
-    // Belum ada berkas konfigurasi sebelumnya
   }
-
-  const originSama =
-    providerLama === provider && ambilOriginUrl(baseUrlLama) === ambilOriginUrl(baseUrl);
-  let enkripsiFinal = originSama ? enkripsiLama : '';
-  let petunjukFinal = originSama ? petunjukLama : '';
-
-  if (input.hapusApiKey === true) {
-    enkripsiFinal = '';
-    petunjukFinal = '';
-  } else if (typeof input.apiKey === 'string' && input.apiKey.trim() !== '') {
-    const keyBersih = validasiApiKeyAi(input.apiKey);
-    if (!safeStorage.isEncryptionAvailable()) {
-      throw new Error(
-        'Enkripsi sistem Windows (DPAPI) tidak tersedia untuk menyimpan API key dengan aman.',
-      );
-    }
-    enkripsiFinal = safeStorage.encryptString(keyBersih).toString('base64');
-    petunjukFinal = buatPetunjukKey(keyBersih);
-  }
-
-  const payloadSimpan = {
-    provider,
-    model,
-    baseUrl,
-    ...(enkripsiFinal ? { apiKeyTerenkripsiBase64: enkripsiFinal } : {}),
-    ...(enkripsiFinal && petunjukFinal ? { petunjukApiKey: petunjukFinal } : {}),
-  };
-
-  await fs.promises.mkdir(userDataDir, { recursive: true });
-  await fs.promises.writeFile(filePath, JSON.stringify(payloadSimpan, null, 2), 'utf8');
-
-  return ambilKonfigAiPublik(deps);
 }

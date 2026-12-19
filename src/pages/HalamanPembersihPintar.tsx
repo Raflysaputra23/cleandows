@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertCircle,
+  ArrowRight,
   Bot,
   CheckCircle2,
   FolderOpen,
@@ -9,6 +10,7 @@ import {
   KeyRound,
   Loader2,
   Lock,
+  MessageSquare,
   PlugZap,
   RotateCcw,
   Send,
@@ -21,6 +23,7 @@ import {
   Wifi,
   WifiOff,
   Wrench,
+  X,
 } from 'lucide-react';
 import { formatByte } from '@shared/formatUkuran';
 import type {
@@ -36,6 +39,7 @@ import type {
   RingkasanBersihSampah,
   SaranStrukturFolderAi,
 } from '@shared/types';
+import { KontenMarkdownAi } from '@/components/KontenMarkdownAi';
 import { ModalKonfirmasi } from '@/components/ModalKonfirmasi';
 
 export interface HalamanPembersihPintarProps {
@@ -44,6 +48,8 @@ export interface HalamanPembersihPintarProps {
   onMintaModeAdmin: () => void;
   onSelesaiAksi: () => void;
 }
+
+type SubTabAi = 'chat' | 'konfigurasi';
 
 interface PresetProviderAi {
   id: string;
@@ -58,6 +64,7 @@ interface PesanChatAi {
   peran: 'user' | 'asisten';
   teks: string;
   adalahError?: boolean;
+  gagalKirim?: boolean;
   rekomendasiCleaner?: ItemRekomendasiCleanerAi[];
   rekomendasiRecycleBin?: ItemRekomendasiRecycleBinAi[];
   saranStrukturFolder?: SaranStrukturFolderAi;
@@ -148,15 +155,19 @@ function deteksiIdPreset(konfig: KonfigAiPublik): string {
   if (konfig.provider === 'gemini') {
     return 'gemini';
   }
-  const url = konfig.baseUrl.toLowerCase();
-  if (url.includes('api.openai.com')) {
-    return 'openai';
-  }
-  if (url.includes('api.groq.com')) {
-    return 'groq';
-  }
-  if (url.includes('openrouter.ai')) {
-    return 'openrouter';
+  try {
+    const host = new URL(konfig.baseUrl).hostname.toLowerCase();
+    if (host === 'api.openai.com') {
+      return 'openai';
+    }
+    if (host === 'api.groq.com') {
+      return 'groq';
+    }
+    if (host === 'openrouter.ai') {
+      return 'openrouter';
+    }
+  } catch {
+    // Abaikan URL tidak valid dan anggap preset kustom
   }
   return 'custom';
 }
@@ -171,7 +182,8 @@ export function HalamanPembersihPintar({
     typeof navigator !== 'undefined' ? navigator.onLine : true,
   );
   const [konfigPublik, setKonfigPublik] = useState<KonfigAiPublik | null>(null);
-  const [panelPengaturanTerbuka, setPanelPengaturanTerbuka] = useState(false);
+  const [subTab, setSubTab] = useState<SubTabAi>('chat');
+  const [sedangMuatKonfig, setSedangMuatKonfig] = useState<boolean>(true);
 
   const [presetAktif, setPresetAktif] = useState<string>('gemini');
   const [providerForm, setProviderForm] = useState<ProviderAi>('gemini');
@@ -202,11 +214,14 @@ export function HalamanPembersihPintar({
   const [sedangPindahRecycle, setSedangPindahRecycle] = useState(false);
   const [pesanAksiError, setPesanAksiError] = useState<string | null>(null);
 
-  // Ref dipakai agar listener progres global hanya merespons operasi milik Pembersih Pintar
+  // Ref dipakai agar listener progres global dan pembatalan balapan submit tetap sinkron
   const sedangMengirimRef = useRef(false);
+  const idRequestAktifRef = useRef(0);
+  const sudahMuatKonfigRef = useRef(false);
   const akhirChatRef = useRef<HTMLDivElement | null>(null);
 
   const muatKonfigAi = useCallback(async () => {
+    setSedangMuatKonfig(true);
     try {
       const data = await window.cleandowsApi.aiAmbilKonfig();
       setKonfigPublik(data);
@@ -214,11 +229,11 @@ export function HalamanPembersihPintar({
       setProviderForm(data.provider);
       setModelForm(data.model);
       setBaseUrlForm(data.baseUrl);
-      if (!data.sudahAdaApiKey) {
-        setPanelPengaturanTerbuka(true);
-      }
+      sudahMuatKonfigRef.current = true;
     } catch {
-      // Abaikan jika gagal memuat awal; user dapat membuka panel pengaturan manual
+      // Abaikan jika gagal memuat awal; user dapat membuka tab konfigurasi manual
+    } finally {
+      setSedangMuatKonfig(false);
     }
   }, []);
 
@@ -234,10 +249,10 @@ export function HalamanPembersihPintar({
   }, []);
 
   useEffect(() => {
-    if (aktif && !konfigPublik) {
+    if (aktif && !sudahMuatKonfigRef.current) {
       void muatKonfigAi();
     }
-  }, [aktif, konfigPublik, muatKonfigAi]);
+  }, [aktif, muatKonfigAi]);
 
   useEffect(() => {
     const lepasProgress = window.cleandowsApi.onProgressScan((progress) => {
@@ -258,9 +273,7 @@ export function HalamanPembersihPintar({
   const pilihPreset = (preset: PresetProviderAi) => {
     setPresetAktif(preset.id);
     setProviderForm(preset.provider);
-    if (preset.model) {
-      setModelForm(preset.model);
-    }
+    setModelForm(preset.model);
     setBaseUrlForm(preset.baseUrl);
     setStatusKonfigPesan(null);
   };
@@ -283,8 +296,12 @@ export function HalamanPembersihPintar({
       });
       simpanBerhasilPublik = hasil;
       setKonfigPublik(hasil);
+      setProviderForm(hasil.provider);
+      setModelForm(hasil.model);
+      setBaseUrlForm(hasil.baseUrl);
       setApiKeyForm('');
       setPresetAktif(deteksiIdPreset(hasil));
+      sudahMuatKonfigRef.current = true;
 
       if (!denganUji) {
         setStatusKonfigPesan({
@@ -340,20 +357,26 @@ export function HalamanPembersihPintar({
   };
 
   const tanganiHapusApiKey = async () => {
-    if (sedangSimpanKonfig || sedangUjiKoneksi) {
+    if (sedangSimpanKonfig || sedangUjiKoneksi || !konfigPublik) {
       return;
     }
     setSedangSimpanKonfig(true);
     setStatusKonfigPesan(null);
     try {
       const hasil = await window.cleandowsApi.aiSimpanKonfig({
-        provider: providerForm,
-        model: modelForm.trim() || 'gemini-2.5-flash',
-        baseUrl: providerForm === 'openai-compatible' ? baseUrlForm.trim() : undefined,
+        provider: konfigPublik.provider,
+        model: konfigPublik.model,
+        baseUrl:
+          konfigPublik.provider === 'openai-compatible' ? konfigPublik.baseUrl : undefined,
         hapusApiKey: true,
       });
       setKonfigPublik(hasil);
+      setPresetAktif(deteksiIdPreset(hasil));
+      setProviderForm(hasil.provider);
+      setModelForm(hasil.model);
+      setBaseUrlForm(hasil.baseUrl);
       setApiKeyForm('');
+      sudahMuatKonfigRef.current = true;
       setStatusKonfigPesan({
         jenis: 'sukses',
         teks: 'API key berhasil dihapus dari penyimpanan terenkripsi lokal.',
@@ -370,28 +393,39 @@ export function HalamanPembersihPintar({
 
   const kirimPertanyaan = async (teksMentah: string) => {
     const pesanBersih = teksMentah.trim();
-    if (!pesanBersih || sedangMengirim) {
+    if (!pesanBersih || sedangMengirim || sedangMengirimRef.current) {
+      return;
+    }
+
+    if (pesanBersih.length > 4000) {
+      setPesanAksiError('Pertanyaan terlalu panjang (maksimal 4000 karakter).');
+      return;
+    }
+
+    if (!konfigPublik?.sudahAdaApiKey) {
+      setPesanAksiError(
+        'Konfigurasi AI belum diatur. Pilih salah satu provider dan simpan API key pada tab Konfigurasi AI terlebih dahulu.',
+      );
       return;
     }
 
     setPesanAksiError(null);
+    const idUser = buatIdUnik('usr');
     const pesanUser: PesanChatAi = {
-      id: buatIdUnik('usr'),
+      id: idUser,
       peran: 'user',
       teks: pesanBersih,
     };
 
     const riwayatUntukApi: PesanRiwayatAi[] = daftarPesan
-      .filter((item) => !item.adalahError)
+      .filter((item) => !item.adalahError && !item.gagalKirim)
       .slice(-12)
       .map((item) => ({ peran: item.peran, teks: item.teks }));
-
-    setDaftarPesan((sebelumnya) => [...sebelumnya, pesanUser]);
-    setInputPesan('');
 
     if (!sedangOnline) {
       setDaftarPesan((sebelumnya) => [
         ...sebelumnya,
+        { ...pesanUser, gagalKirim: true },
         {
           id: buatIdUnik('ai'),
           peran: 'asisten',
@@ -399,25 +433,15 @@ export function HalamanPembersihPintar({
           teks: 'Perangkat sedang tidak terhubung ke internet. Fitur Pembersih Pintar membutuhkan koneksi internet, sedangkan fitur Cleaner, Detektif Storage, serta RAM & Startup tetap dapat dipakai 100% secara offline.',
         },
       ]);
+      setInputPesan('');
       return;
     }
 
-    if (!konfigPublik?.sudahAdaApiKey) {
-      setPanelPengaturanTerbuka(true);
-      setDaftarPesan((sebelumnya) => [
-        ...sebelumnya,
-        {
-          id: buatIdUnik('ai'),
-          peran: 'asisten',
-          adalahError: true,
-          teks: 'API key AI belum dikonfigurasi. Silakan masukkan API key Anda pada panel Pengaturan AI di atas terlebih dahulu.',
-        },
-      ]);
-      return;
-    }
-
-    setSedangMengirim(true);
     sedangMengirimRef.current = true;
+    const idRequest = ++idRequestAktifRef.current;
+    setDaftarPesan((sebelumnya) => [...sebelumnya, pesanUser]);
+    setInputPesan('');
+    setSedangMengirim(true);
     setSedangBatal(false);
     setProgressAktif({
       scope: 'ai',
@@ -445,23 +469,28 @@ export function HalamanPembersihPintar({
         }));
       }
 
-      setDaftarPesan((sebelumnya) => [
-        ...sebelumnya,
-        {
-          id: idBalasan,
-          peran: 'asisten',
-          teks: hasil.teksJawaban,
-          adalahError: !hasil.berhasil,
-          rekomendasiCleaner: hasil.rekomendasiCleaner,
-          rekomendasiRecycleBin: hasil.rekomendasiRecycleBin,
-          saranStrukturFolder: hasil.saranStrukturFolder,
-          dipakaiFallback: hasil.dipakaiFallback,
-          toolDipanggil: hasil.toolDipanggil,
-        },
-      ]);
+      setDaftarPesan((sebelumnya) => {
+        const daftarTerbaru = hasil.berhasil
+          ? sebelumnya
+          : sebelumnya.map((item) => (item.id === idUser ? { ...item, gagalKirim: true } : item));
+        return [
+          ...daftarTerbaru,
+          {
+            id: idBalasan,
+            peran: 'asisten',
+            teks: hasil.teksJawaban,
+            adalahError: !hasil.berhasil,
+            rekomendasiCleaner: hasil.rekomendasiCleaner,
+            rekomendasiRecycleBin: hasil.rekomendasiRecycleBin,
+            saranStrukturFolder: hasil.saranStrukturFolder,
+            dipakaiFallback: hasil.dipakaiFallback,
+            toolDipanggil: hasil.toolDipanggil,
+          },
+        ];
+      });
     } catch (err) {
       setDaftarPesan((sebelumnya) => [
-        ...sebelumnya,
+        ...sebelumnya.map((item) => (item.id === idUser ? { ...item, gagalKirim: true } : item)),
         {
           id: buatIdUnik('ai'),
           peran: 'asisten',
@@ -473,10 +502,12 @@ export function HalamanPembersihPintar({
         },
       ]);
     } finally {
-      sedangMengirimRef.current = false;
-      setSedangMengirim(false);
-      setSedangBatal(false);
-      setProgressAktif(null);
+      if (idRequest === idRequestAktifRef.current) {
+        sedangMengirimRef.current = false;
+        setSedangMengirim(false);
+        setSedangBatal(false);
+        setProgressAktif(null);
+      }
     }
   };
 
@@ -602,6 +633,8 @@ export function HalamanPembersihPintar({
     );
   }, [targetKonfirmasiCleaner]);
 
+  const sudahTerkonfigurasi = Boolean(konfigPublik?.sudahAdaApiKey);
+
   const keyTersimpanCocokPreset = Boolean(
     konfigPublik?.sudahAdaApiKey &&
       konfigPublik.provider === providerForm &&
@@ -631,33 +664,68 @@ export function HalamanPembersihPintar({
                 {sedangOnline ? 'Online' : 'Offline'}
               </span>
 
-              {konfigPublik?.sudahAdaApiKey && (
+              {sudahTerkonfigurasi && konfigPublik ? (
                 <span className="inline-flex items-center gap-1 rounded-full border border-garis bg-latar/70 px-2.5 py-0.5 text-[11px] font-medium text-sekunder">
                   <Sparkles className="h-3 w-3 text-aksen-biru" aria-hidden="true" />
                   {konfigPublik.provider === 'gemini' ? 'Gemini' : 'OpenAI-Compatible'}:{' '}
                   {konfigPublik.model}
                 </span>
+              ) : (
+                !sedangMuatKonfig && (
+                  <span className="inline-flex items-center gap-1 rounded-full border border-aksen-amber/35 bg-aksen-amber/15 px-2.5 py-0.5 text-[11px] font-semibold text-aksen-amber">
+                    <KeyRound className="h-3 w-3" aria-hidden="true" />
+                    Belum Dikonfigurasi
+                  </span>
+                )
               )}
             </div>
             <p className="font-judul mt-1 text-sm text-sekunder">
               Asisten AI khusus Cleandows untuk memilih rekomendasi sampah aman dan merancang struktur folder yang rapi.
             </p>
           </div>
+        </div>
 
-          <div className="flex flex-wrap items-center gap-2">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div
+            role="tablist"
+            aria-label="Navigasi Pembersih Pintar"
+            className="inline-flex rounded-xl border border-garis bg-permukaan p-1"
+          >
             <button
               type="button"
-              onClick={() => setPanelPengaturanTerbuka((v) => !v)}
-              className={`inline-flex cursor-pointer items-center gap-1.5 rounded-xl border px-3 py-2 text-xs font-semibold transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-aksen-biru ${
-                panelPengaturanTerbuka
-                  ? 'border-aksen-biru/45 bg-aksen-biru/15 text-aksen-biru'
-                  : 'border-garis bg-permukaan text-utama hover:bg-permukaan-2'
+              role="tab"
+              aria-selected={subTab === 'chat'}
+              onClick={() => setSubTab('chat')}
+              className={`inline-flex cursor-pointer items-center gap-2 rounded-lg px-4 py-2 text-xs font-semibold transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-aksen-biru ${
+                subTab === 'chat'
+                  ? 'bg-aksen-biru text-white shadow-xs'
+                  : 'text-sekunder hover:text-utama'
+              }`}
+            >
+              <MessageSquare className="h-3.5 w-3.5" aria-hidden="true" />
+              Chat AI
+            </button>
+
+            <button
+              type="button"
+              role="tab"
+              aria-selected={subTab === 'konfigurasi'}
+              onClick={() => setSubTab('konfigurasi')}
+              className={`inline-flex cursor-pointer items-center gap-2 rounded-lg px-4 py-2 text-xs font-semibold transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-aksen-biru ${
+                subTab === 'konfigurasi'
+                  ? 'bg-aksen-biru text-white shadow-xs'
+                  : 'text-sekunder hover:text-utama'
               }`}
             >
               <Settings2 className="h-3.5 w-3.5" aria-hidden="true" />
-              Pengaturan AI
+              Konfigurasi AI
+              {!sedangMuatKonfig && !sudahTerkonfigurasi && (
+                <span className="h-2 w-2 rounded-full bg-aksen-amber" aria-hidden="true" />
+              )}
             </button>
+          </div>
 
+          {subTab === 'chat' && (
             <button
               type="button"
               onClick={() => {
@@ -671,7 +739,7 @@ export function HalamanPembersihPintar({
               <RotateCcw className="h-3.5 w-3.5" aria-hidden="true" />
               Reset Chat
             </button>
-          </div>
+          )}
         </div>
 
         {!sedangOnline && (
@@ -682,94 +750,106 @@ export function HalamanPembersihPintar({
             </span>
           </div>
         )}
+      </div>
 
-        {panelPengaturanTerbuka && (
-          <div className="rounded-2xl border border-garis bg-latar/75 p-4 shadow-xs">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <div className="flex items-center gap-2">
-                <KeyRound className="h-4 w-4 text-aksen-biru" aria-hidden="true" />
-                <h2 className="font-judul text-sm font-bold text-utama">
-                  Pengaturan Provider & API Key (BYOK)
-                </h2>
-              </div>
-              {konfigPublik?.sudahAdaApiKey && (
-                <span className="rounded-full bg-aksen-emerald/15 px-2.5 py-0.5 text-[11px] font-medium text-aksen-emerald">
-                  API key tersimpan ({konfigPublik.petunjukApiKey ?? 'aktif'})
-                </span>
-              )}
-            </div>
-
-            <div className="mt-3 flex flex-wrap gap-1.5">
-              {DAFTAR_PRESET_AI.map((preset) => (
-                <button
-                  key={preset.id}
-                  type="button"
-                  onClick={() => pilihPreset(preset)}
-                  className={`cursor-pointer rounded-lg border px-2.5 py-1 text-xs font-medium transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-aksen-biru ${
-                    presetAktif === preset.id
-                      ? 'border-aksen-biru bg-aksen-biru text-white'
-                      : 'border-garis bg-permukaan text-sekunder hover:text-utama'
-                  }`}
-                >
-                  {preset.label}
-                </button>
-              ))}
-            </div>
-
-            <div className="mt-3 grid grid-cols-1 gap-3 md:grid-cols-3">
-              <div>
-                <label className="mb-1 block text-[11px] font-semibold text-sekunder">
-                  Nama Model
-                </label>
-                <input
-                  type="text"
-                  value={modelForm}
-                  onChange={(e) => setModelForm(e.target.value)}
-                  placeholder="mis. gemini-2.5-flash"
-                  className="w-full rounded-xl border border-garis bg-permukaan px-3 py-2 text-xs text-utama outline-none transition focus:border-aksen-biru focus-visible:ring-2 focus-visible:ring-aksen-biru"
-                />
-              </div>
-
-              {providerForm === 'openai-compatible' && (
-                <div>
-                  <label className="mb-1 block text-[11px] font-semibold text-sekunder">
-                    Base URL API (HTTPS)
-                  </label>
-                  <input
-                    type="url"
-                    value={baseUrlForm}
-                    onChange={(e) => setBaseUrlForm(e.target.value)}
-                    placeholder="https://api.openai.com/v1"
-                    className="w-full rounded-xl border border-garis bg-permukaan px-3 py-2 text-xs text-utama outline-none transition focus:border-aksen-biru focus-visible:ring-2 focus-visible:ring-aksen-biru"
-                  />
+      {subTab === 'konfigurasi' ? (
+        <div className="flex-1 overflow-y-auto px-6 py-5">
+          <div className="mx-auto max-w-4xl space-y-4">
+            <div className="rounded-2xl border border-garis bg-permukaan p-5 shadow-xs">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex items-center gap-2">
+                  <KeyRound className="h-4 w-4 text-aksen-biru" aria-hidden="true" />
+                  <h2 className="font-judul text-sm font-bold text-utama">
+                    Pengaturan Provider & API Key (BYOK)
+                  </h2>
                 </div>
-              )}
-
-              <div className={providerForm === 'gemini' ? 'md:col-span-2' : ''}>
-                <label className="mb-1 block text-[11px] font-semibold text-sekunder">
-                  API Key Pribadi
-                </label>
-                <input
-                  type="password"
-                  value={apiKeyForm}
-                  onChange={(e) => setApiKeyForm(e.target.value)}
-                  placeholder={
-                    keyTersimpanCocokPreset
-                      ? `Key tersimpan (${konfigPublik?.petunjukApiKey ?? '****'}) - isi hanya jika ingin mengganti`
-                      : 'Masukkan API key dari provider pilihan Anda...'
-                  }
-                  className="w-full rounded-xl border border-garis bg-permukaan px-3 py-2 text-xs text-utama outline-none transition focus:border-aksen-biru focus-visible:ring-2 focus-visible:ring-aksen-biru"
-                />
+                {sudahTerkonfigurasi ? (
+                  <span className="rounded-full bg-aksen-emerald/15 px-2.5 py-0.5 text-[11px] font-medium text-aksen-emerald">
+                    Provider aktif ({konfigPublik?.petunjukApiKey ?? 'aktif'})
+                  </span>
+                ) : (
+                  !sedangMuatKonfig && (
+                    <span className="rounded-full bg-aksen-amber/15 px-2.5 py-0.5 text-[11px] font-medium text-aksen-amber">
+                      Belum dikonfigurasi
+                    </span>
+                  )
+                )}
               </div>
-            </div>
 
-            <div className="mt-3 flex flex-wrap items-center justify-between gap-3">
-              <p className="text-[11px] leading-relaxed text-sekunder">
-                Key disimpan terenkripsi lokal (DPAPI Windows). Hanya metadata ukuran & struktur folder yang dikirim ke AI; isi file pribadi tidak pernah dibaca.
+              <p className="mt-1.5 text-xs leading-relaxed text-sekunder">
+                Pilih salah satu provider AI (Google Gemini, OpenAI, Groq, OpenRouter, atau Custom HTTPS) dan simpan API key Anda. Setelah minimal satu provider dikonfigurasi, fitur Chat AI langsung dapat digunakan.
               </p>
 
-              <div className="flex flex-wrap items-center gap-2">
-                {konfigPublik?.sudahAdaApiKey && (
+              <div className="mt-4 flex flex-wrap gap-1.5">
+                {DAFTAR_PRESET_AI.map((preset) => (
+                  <button
+                    key={preset.id}
+                    type="button"
+                    disabled={sedangSimpanKonfig || sedangUjiKoneksi}
+                    onClick={() => pilihPreset(preset)}
+                    className={`cursor-pointer rounded-lg border px-2.5 py-1 text-xs font-medium transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-aksen-biru disabled:cursor-not-allowed disabled:opacity-50 ${
+                      presetAktif === preset.id
+                        ? 'border-aksen-biru bg-aksen-biru text-white'
+                        : 'border-garis bg-latar/70 text-sekunder hover:text-utama'
+                    }`}
+                  >
+                    {preset.label}
+                  </button>
+                ))}
+              </div>
+
+              <div className="mt-4 grid grid-cols-1 gap-3 md:grid-cols-3">
+                <div>
+                  <label className="mb-1 block text-[11px] font-semibold text-sekunder">
+                    Nama Model
+                  </label>
+                  <input
+                    type="text"
+                    value={modelForm}
+                    disabled={sedangSimpanKonfig || sedangUjiKoneksi}
+                    onChange={(e) => setModelForm(e.target.value)}
+                    placeholder="mis. gemini-2.5-flash"
+                    className="w-full rounded-xl border border-garis bg-latar px-3 py-2 text-xs text-utama outline-none transition focus:border-aksen-biru focus-visible:ring-2 focus-visible:ring-aksen-biru disabled:cursor-not-allowed disabled:opacity-60"
+                  />
+                </div>
+
+                {providerForm === 'openai-compatible' && (
+                  <div>
+                    <label className="mb-1 block text-[11px] font-semibold text-sekunder">
+                      Base URL API (HTTPS)
+                    </label>
+                    <input
+                      type="url"
+                      value={baseUrlForm}
+                      disabled={sedangSimpanKonfig || sedangUjiKoneksi}
+                      onChange={(e) => setBaseUrlForm(e.target.value)}
+                      placeholder="https://api.openai.com/v1"
+                      className="w-full rounded-xl border border-garis bg-latar px-3 py-2 text-xs text-utama outline-none transition focus:border-aksen-biru focus-visible:ring-2 focus-visible:ring-aksen-biru disabled:cursor-not-allowed disabled:opacity-60"
+                    />
+                  </div>
+                )}
+
+                <div className={providerForm === 'gemini' ? 'md:col-span-2' : ''}>
+                  <label className="mb-1 block text-[11px] font-semibold text-sekunder">
+                    API Key Pribadi
+                  </label>
+                  <input
+                    type="password"
+                    value={apiKeyForm}
+                    disabled={sedangSimpanKonfig || sedangUjiKoneksi}
+                    onChange={(e) => setApiKeyForm(e.target.value)}
+                    placeholder={
+                      keyTersimpanCocokPreset
+                        ? `Key tersimpan (${konfigPublik?.petunjukApiKey ?? '****'}) - isi hanya jika ingin mengganti`
+                        : 'Masukkan API key dari provider pilihan Anda...'
+                    }
+                    className="w-full rounded-xl border border-garis bg-latar px-3 py-2 text-xs text-utama outline-none transition focus:border-aksen-biru focus-visible:ring-2 focus-visible:ring-aksen-biru disabled:cursor-not-allowed disabled:opacity-60"
+                  />
+                </div>
+              </div>
+
+              <div className="mt-4 flex flex-wrap items-center justify-end gap-2">
+                {sudahTerkonfigurasi && (
                   <button
                     type="button"
                     onClick={() => void tanganiHapusApiKey()}
@@ -785,7 +865,7 @@ export function HalamanPembersihPintar({
                   type="button"
                   onClick={() => void tanganiSimpanKonfig(true)}
                   disabled={sedangSimpanKonfig || sedangUjiKoneksi}
-                  className="inline-flex cursor-pointer items-center gap-1.5 rounded-xl border border-garis bg-permukaan px-3 py-1.5 text-xs font-semibold text-utama transition hover:bg-permukaan-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-aksen-biru disabled:cursor-not-allowed disabled:opacity-50"
+                  className="inline-flex cursor-pointer items-center gap-1.5 rounded-xl border border-garis bg-latar px-3 py-1.5 text-xs font-semibold text-utama transition hover:bg-permukaan-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-aksen-biru disabled:cursor-not-allowed disabled:opacity-50"
                 >
                   {sedangUjiKoneksi ? (
                     <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
@@ -804,87 +884,132 @@ export function HalamanPembersihPintar({
                   {sedangSimpanKonfig ? 'Menyimpan...' : 'Simpan'}
                 </button>
               </div>
+
+              {statusKonfigPesan && (
+                <div
+                  className={`mt-4 flex flex-wrap items-center justify-between gap-2 rounded-xl border px-3 py-2 text-xs ${
+                    statusKonfigPesan.jenis === 'sukses'
+                      ? 'border-aksen-emerald/35 bg-aksen-emerald/10 text-aksen-emerald'
+                      : 'border-aksen-merah/35 bg-aksen-merah/10 text-aksen-merah'
+                  }`}
+                >
+                  <div className="flex items-center gap-2">
+                    {statusKonfigPesan.jenis === 'sukses' ? (
+                      <CheckCircle2 className="h-4 w-4 shrink-0" aria-hidden="true" />
+                    ) : (
+                      <AlertCircle className="h-4 w-4 shrink-0" aria-hidden="true" />
+                    )}
+                    <span>{statusKonfigPesan.teks}</span>
+                  </div>
+
+                  {statusKonfigPesan.jenis === 'sukses' && sudahTerkonfigurasi && (
+                    <button
+                      type="button"
+                      onClick={() => setSubTab('chat')}
+                      className="inline-flex cursor-pointer items-center gap-1 rounded-lg border border-aksen-emerald/40 bg-permukaan/75 px-2.5 py-1 text-[11px] font-semibold text-aksen-emerald transition hover:bg-permukaan focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-aksen-emerald"
+                    >
+                      Buka Chat AI
+                      <ArrowRight className="h-3 w-3" aria-hidden="true" />
+                    </button>
+                  )}
+                </div>
+              )}
             </div>
 
-            {statusKonfigPesan && (
-              <div
-                className={`mt-3 flex items-center gap-2 rounded-xl border px-3 py-2 text-xs ${
-                  statusKonfigPesan.jenis === 'sukses'
-                    ? 'border-aksen-emerald/35 bg-aksen-emerald/10 text-aksen-emerald'
-                    : 'border-aksen-merah/35 bg-aksen-merah/10 text-aksen-merah'
-                }`}
-              >
-                {statusKonfigPesan.jenis === 'sukses' ? (
-                  <CheckCircle2 className="h-4 w-4 shrink-0" aria-hidden="true" />
-                ) : (
-                  <AlertCircle className="h-4 w-4 shrink-0" aria-hidden="true" />
-                )}
-                <span>{statusKonfigPesan.teks}</span>
+            <div className="flex items-start gap-3 rounded-2xl border border-garis bg-latar/60 p-4 text-xs text-sekunder">
+              <ShieldCheck className="mt-0.5 h-4 w-4 shrink-0 text-aksen-biru" aria-hidden="true" />
+              <div className="space-y-1 leading-relaxed">
+                <p className="font-semibold text-utama">Keamanan & Privasi Konfigurasi AI</p>
+                <p>
+                  API key Anda dienkripsi secara lokal menggunakan Windows DPAPI dan tidak pernah dikirim ke pihak lain selain endpoint provider yang Anda pilih. AI hanya menerima metadata ukuran serta struktur folder secara baca-saja; dokumen pribadi tidak pernah dibaca, dan penghapusan tetap menunggu konfirmasi Anda.
+                </p>
+              </div>
+            </div>
+          </div>
+        </div>
+      ) : (
+        <>
+          <div className="flex-1 space-y-4 overflow-y-auto px-6 py-5">
+            {!isAdmin && (
+              <div className="flex items-center justify-between gap-3 rounded-xl border border-aksen-amber/30 bg-aksen-amber/10 px-4 py-2 text-xs text-aksen-amber">
+                <div className="flex items-center gap-2">
+                  <ShieldAlert className="h-4 w-4 shrink-0" aria-hidden="true" />
+                  <span>
+                    Mode Normal aktif: pembersihan kategori Area Sistem terkunci hingga Mode Admin diaktifkan.
+                  </span>
+                </div>
+                <button
+                  type="button"
+                  onClick={onMintaModeAdmin}
+                  className="shrink-0 cursor-pointer rounded-lg border border-aksen-amber/40 bg-permukaan/70 px-2.5 py-1 text-[11px] font-semibold text-aksen-amber transition hover:bg-permukaan focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-aksen-amber"
+                >
+                  Aktifkan Mode Admin
+                </button>
               </div>
             )}
-          </div>
-        )}
-      </div>
 
-      <div className="flex-1 space-y-4 overflow-y-auto px-6 py-5">
-        {!isAdmin && (
-          <div className="flex items-center justify-between gap-3 rounded-xl border border-aksen-amber/30 bg-aksen-amber/10 px-4 py-2 text-xs text-aksen-amber">
-            <div className="flex items-center gap-2">
-              <ShieldAlert className="h-4 w-4 shrink-0" aria-hidden="true" />
-              <span>
-                Mode Normal aktif: pembersihan kategori Area Sistem terkunci hingga Mode Admin diaktifkan.
-              </span>
-            </div>
-            <button
-              type="button"
-              onClick={onMintaModeAdmin}
-              className="shrink-0 cursor-pointer rounded-lg border border-aksen-amber/40 bg-permukaan/70 px-2.5 py-1 text-[11px] font-semibold text-aksen-amber transition hover:bg-permukaan focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-aksen-amber"
-            >
-              Aktifkan Mode Admin
-            </button>
-          </div>
-        )}
+            {daftarPesan.length === 0 ? (
+              sedangMuatKonfig ? (
+                <div className="flex flex-col items-center justify-center rounded-2xl border border-dashed border-garis bg-permukaan/50 px-6 py-12 text-center">
+                  <Loader2 className="h-6 w-6 animate-spin text-aksen-biru" aria-hidden="true" />
+                  <p className="mt-3 text-xs font-medium text-sekunder">
+                    Memuat status konfigurasi AI...
+                  </p>
+                </div>
+              ) : !sudahTerkonfigurasi ? (
+                <div className="flex flex-col items-center justify-center rounded-2xl border border-aksen-amber/35 bg-aksen-amber/5 px-6 py-10 text-center">
+                  <div className="flex h-12 w-12 items-center justify-center rounded-2xl bg-aksen-amber/15 text-aksen-amber">
+                    <KeyRound className="h-6 w-6" aria-hidden="true" />
+                  </div>
+                  <h2 className="font-judul mt-3 text-base font-bold text-utama">
+                    Konfigurasi AI Diperlukan
+                  </h2>
+                  <p className="mt-1.5 max-w-lg text-xs leading-relaxed text-sekunder">
+                    Belum ada provider AI yang dikonfigurasi (Google Gemini, OpenAI, Groq, OpenRouter, atau Custom HTTPS). Konfigurasi minimal satu provider beserta API key terlebih dahulu agar Anda dapat menggunakan Chat Pembersih Pintar.
+                  </p>
+                  <button
+                    type="button"
+                    onClick={() => setSubTab('konfigurasi')}
+                    className="mt-5 inline-flex cursor-pointer items-center gap-2 rounded-xl bg-aksen-biru px-4 py-2 text-xs font-semibold text-white shadow-xs transition hover:opacity-90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-aksen-biru"
+                  >
+                    <Settings2 className="h-4 w-4" aria-hidden="true" />
+                    Buka Konfigurasi AI
+                  </button>
+                </div>
+              ) : (
+                <div className="flex flex-col items-center justify-center rounded-2xl border border-dashed border-garis bg-permukaan/50 px-6 py-10 text-center">
+                  <div className="flex h-12 w-12 items-center justify-center rounded-2xl bg-aksen-biru/15 text-aksen-biru">
+                    <Bot className="h-6 w-6" aria-hidden="true" />
+                  </div>
+                  <h2 className="font-judul mt-3 text-base font-bold text-utama">
+                    Asisten Pembersih Pintar Cleandows
+                  </h2>
+                  <p className="mt-1.5 max-w-lg text-xs leading-relaxed text-sekunder">
+                    Tanyakan seputar pembersihan sampah Windows, analisis kapasitas drive, saran merapikan struktur folder, serta RAM & Startup. AI hanya memilih dan merekomendasikan - penghapusan tetap menunggu konfirmasi Anda.
+                  </p>
 
-        {pesanAksiError && (
-          <div className="flex items-start gap-2.5 rounded-xl border border-aksen-merah/35 bg-aksen-merah/10 p-3 text-xs text-aksen-merah">
-            <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
-            <span>{pesanAksiError}</span>
-          </div>
-        )}
-
-        {daftarPesan.length === 0 ? (
-          <div className="flex flex-col items-center justify-center rounded-2xl border border-dashed border-garis bg-permukaan/50 px-6 py-10 text-center">
-            <div className="flex h-12 w-12 items-center justify-center rounded-2xl bg-aksen-biru/15 text-aksen-biru">
-              <Bot className="h-6 w-6" aria-hidden="true" />
-            </div>
-            <h2 className="font-judul mt-3 text-base font-bold text-utama">
-              Asisten Pembersih Pintar Cleandows
-            </h2>
-            <p className="mt-1.5 max-w-lg text-xs leading-relaxed text-sekunder">
-              Tanyakan seputar pembersihan sampah Windows, analisis kapasitas drive, saran merapikan struktur folder, serta RAM & Startup. AI hanya memilih dan merekomendasikan - penghapusan tetap menunggu konfirmasi Anda.
-            </p>
-
-            <div className="mt-5 flex max-w-2xl flex-wrap justify-center gap-2">
-              {PERTANYAAN_CEPAT.map((pertanyaan) => (
-                <button
-                  key={pertanyaan}
-                  type="button"
-                  onClick={() => void kirimPertanyaan(pertanyaan)}
-                  disabled={sedangMengirim}
-                  className="cursor-pointer rounded-xl border border-garis bg-permukaan px-3 py-1.5 text-xs font-medium text-utama transition hover:border-aksen-biru/50 hover:bg-permukaan-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-aksen-biru disabled:cursor-not-allowed disabled:opacity-50"
-                >
-                  {pertanyaan}
-                </button>
-              ))}
-            </div>
-          </div>
-        ) : (
-          <div className="space-y-4">
+                  <div className="mt-5 flex max-w-2xl flex-wrap justify-center gap-2">
+                    {PERTANYAAN_CEPAT.map((pertanyaan) => (
+                      <button
+                        key={pertanyaan}
+                        type="button"
+                        onClick={() => void kirimPertanyaan(pertanyaan)}
+                        disabled={sedangMengirim}
+                        className="cursor-pointer rounded-xl border border-garis bg-permukaan px-3 py-1.5 text-xs font-medium text-utama transition hover:border-aksen-biru/50 hover:bg-permukaan-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-aksen-biru disabled:cursor-not-allowed disabled:opacity-50"
+                      >
+                        {pertanyaan}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              )
+            ) : (
+              <div className="space-y-4">
             {daftarPesan.map((pesan) => {
               if (pesan.peran === 'user') {
                 return (
                   <div key={pesan.id} className="flex justify-end">
-                    <div className="max-w-2xl rounded-2xl rounded-br-sm bg-aksen-biru px-4 py-2.5 text-xs leading-relaxed text-white shadow-xs">
+                    <div className="max-w-2xl rounded-2xl rounded-br-sm bg-aksen-biru px-4 py-2.5 text-xs leading-relaxed whitespace-pre-wrap break-words text-white shadow-xs">
                       {pesan.teks}
                     </div>
                   </div>
@@ -927,7 +1052,7 @@ export function HalamanPembersihPintar({
                           : 'border-garis bg-permukaan text-utama'
                       }`}
                     >
-                      <p className="whitespace-pre-line">{pesan.teks}</p>
+                      <KontenMarkdownAi konten={pesan.teks} adalahError={pesan.adalahError} />
 
                       {(pesan.dipakaiFallback || (pesan.toolDipanggil && pesan.toolDipanggil.length > 0)) && (
                         <div className="mt-2.5 flex flex-wrap items-center gap-1.5 border-t border-garis/70 pt-2">
@@ -985,19 +1110,58 @@ export function HalamanPembersihPintar({
                           )}
                         </div>
 
-                        {pesan.hasilBersih && (
-                          <div className="mt-3 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-aksen-emerald/35 bg-aksen-emerald/10 px-3.5 py-2.5 text-xs text-aksen-emerald">
-                            <div className="flex items-center gap-2 font-semibold">
-                              <CheckCircle2 className="h-4 w-4 shrink-0" aria-hidden="true" />
-                              <span>
-                                Pembersihan selesai: {formatByte(pesan.hasilBersih.totalDibebaskanByte)} dibebaskan ({pesan.hasilBersih.totalFileDihapus} file dihapus, {pesan.hasilBersih.totalFileDilewati} dilewati).
-                              </span>
-                            </div>
-                            <span className="text-[11px] font-medium">
-                              {(pesan.hasilBersih.hasilPerKategori as HasilBersihKategori[]).length} kategori diproses
-                            </span>
-                          </div>
-                        )}
+                        {pesan.hasilBersih &&
+                          (() => {
+                            const daftarErrorKategori = (
+                              pesan.hasilBersih.hasilPerKategori as HasilBersihKategori[]
+                            ).filter((k) => Boolean(k.error));
+                            const adaKendala =
+                              Boolean(pesan.hasilBersih.dibatalkan) ||
+                              daftarErrorKategori.length > 0;
+                            return (
+                              <div
+                                className={`mt-3 space-y-1.5 rounded-xl border px-3.5 py-2.5 text-xs ${
+                                  adaKendala
+                                    ? 'border-aksen-amber/35 bg-aksen-amber/10 text-aksen-amber'
+                                    : 'border-aksen-emerald/35 bg-aksen-emerald/10 text-aksen-emerald'
+                                }`}
+                              >
+                                <div className="flex flex-wrap items-center justify-between gap-2 font-semibold">
+                                  <div className="flex items-center gap-2">
+                                    {adaKendala ? (
+                                      <AlertCircle className="h-4 w-4 shrink-0" aria-hidden="true" />
+                                    ) : (
+                                      <CheckCircle2 className="h-4 w-4 shrink-0" aria-hidden="true" />
+                                    )}
+                                    <span>
+                                      {pesan.hasilBersih.dibatalkan
+                                        ? 'Pembersihan dibatalkan sebagian:'
+                                        : adaKendala
+                                          ? 'Pembersihan selesai dengan beberapa kendala:'
+                                          : 'Pembersihan selesai:'}{' '}
+                                      {formatByte(pesan.hasilBersih.totalDibebaskanByte)} dibebaskan (
+                                      {pesan.hasilBersih.totalFileDihapus} file dihapus,{' '}
+                                      {pesan.hasilBersih.totalFileDilewati} dilewati).
+                                    </span>
+                                  </div>
+                                  <span className="text-[11px] font-medium">
+                                    {(pesan.hasilBersih.hasilPerKategori as HasilBersihKategori[]).length}{' '}
+                                    kategori diproses
+                                  </span>
+                                </div>
+
+                                {daftarErrorKategori.length > 0 && (
+                                  <ul className="list-disc space-y-0.5 pl-6 text-[11px]">
+                                    {daftarErrorKategori.map((kat) => (
+                                      <li key={kat.id}>
+                                        {kat.nama}: {kat.error}
+                                      </li>
+                                    ))}
+                                  </ul>
+                                )}
+                              </div>
+                            );
+                          })()}
 
                         <div className="mt-3 space-y-2">
                           {daftarCleaner.map((item) => {
@@ -1255,70 +1419,112 @@ export function HalamanPembersihPintar({
           </div>
         )}
 
-        <div ref={akhirChatRef} />
-      </div>
+            <div ref={akhirChatRef} />
+          </div>
 
-      <div className="shrink-0 space-y-2.5 border-t border-garis bg-permukaan/85 px-6 py-3.5">
-        {sedangMengirim && (
-          <div className="flex items-center justify-between gap-3 rounded-xl border border-aksen-biru/30 bg-aksen-biru/10 px-3.5 py-2 text-xs text-utama">
-            <div className="flex items-center gap-2">
-              <Loader2 className="h-4 w-4 animate-spin text-aksen-biru" aria-hidden="true" />
-              <span>{progressAktif?.labelAktif ?? 'AI sedang menganalisis...'}</span>
-            </div>
-            <button
-              type="button"
-              onClick={() => void tanganiBatalkanAi()}
-              disabled={sedangBatal}
-              className="inline-flex cursor-pointer items-center gap-1 rounded-lg border border-aksen-merah/40 bg-aksen-merah/10 px-2.5 py-1 text-[11px] font-semibold text-aksen-merah transition hover:bg-aksen-merah/20 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-aksen-merah disabled:cursor-not-allowed disabled:opacity-60"
+          <div className="shrink-0 space-y-2.5 border-t border-garis bg-permukaan/85 px-6 py-3.5">
+            {pesanAksiError && (
+              <div className="flex items-center justify-between gap-2.5 rounded-xl border border-aksen-merah/35 bg-aksen-merah/10 px-3.5 py-2 text-xs text-aksen-merah">
+                <div className="flex items-center gap-2">
+                  <AlertCircle className="h-4 w-4 shrink-0" aria-hidden="true" />
+                  <span>{pesanAksiError}</span>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setPesanAksiError(null)}
+                  aria-label="Tutup pesan error"
+                  className="cursor-pointer rounded-md p-1 transition hover:bg-aksen-merah/15 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-aksen-merah"
+                >
+                  <X className="h-3.5 w-3.5" aria-hidden="true" />
+                </button>
+              </div>
+            )}
+
+            {sedangMengirim && (
+              <div className="flex items-center justify-between gap-3 rounded-xl border border-aksen-biru/30 bg-aksen-biru/10 px-3.5 py-2 text-xs text-utama">
+                <div className="flex items-center gap-2">
+                  <Loader2 className="h-4 w-4 animate-spin text-aksen-biru" aria-hidden="true" />
+                  <span>{progressAktif?.labelAktif ?? 'AI sedang menganalisis...'}</span>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => void tanganiBatalkanAi()}
+                  disabled={sedangBatal}
+                  className="inline-flex cursor-pointer items-center gap-1 rounded-lg border border-aksen-merah/40 bg-aksen-merah/10 px-2.5 py-1 text-[11px] font-semibold text-aksen-merah transition hover:bg-aksen-merah/20 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-aksen-merah disabled:cursor-not-allowed disabled:opacity-60"
+                >
+                  <Square className="h-3 w-3 fill-current" aria-hidden="true" />
+                  {sedangBatal ? 'Membatalkan...' : 'Batalkan'}
+                </button>
+              </div>
+            )}
+
+            {sudahTerkonfigurasi && daftarPesan.length > 0 && (
+              <div className="flex gap-1.5 overflow-x-auto pb-0.5">
+                {PERTANYAAN_CEPAT.slice(0, 4).map((pertanyaan) => (
+                  <button
+                    key={pertanyaan}
+                    type="button"
+                    onClick={() => void kirimPertanyaan(pertanyaan)}
+                    disabled={sedangMengirim}
+                    className="shrink-0 cursor-pointer rounded-lg border border-garis bg-latar/60 px-2.5 py-1 text-[11px] font-medium text-sekunder transition hover:border-aksen-biru/50 hover:text-utama focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-aksen-biru disabled:cursor-not-allowed disabled:opacity-50"
+                  >
+                    {pertanyaan}
+                  </button>
+                ))}
+              </div>
+            )}
+
+            {!sedangMuatKonfig && !sudahTerkonfigurasi && daftarPesan.length > 0 && (
+              <div className="flex items-center justify-between gap-3 rounded-xl border border-aksen-amber/35 bg-aksen-amber/10 px-3.5 py-2 text-xs text-aksen-amber">
+                <span>Konfigurasi salah satu provider AI terlebih dahulu agar chat dapat digunakan.</span>
+                <button
+                  type="button"
+                  onClick={() => setSubTab('konfigurasi')}
+                  className="shrink-0 cursor-pointer rounded-lg border border-aksen-amber/40 bg-permukaan/75 px-2.5 py-1 text-[11px] font-semibold text-aksen-amber transition hover:bg-permukaan focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-aksen-amber"
+                >
+                  Buka Konfigurasi AI
+                </button>
+              </div>
+            )}
+
+            <form
+              onSubmit={(e) => {
+                e.preventDefault();
+                void kirimPertanyaan(inputPesan);
+              }}
+              className="flex items-center gap-2.5"
             >
-              <Square className="h-3 w-3 fill-current" aria-hidden="true" />
-              {sedangBatal ? 'Membatalkan...' : 'Batalkan'}
-            </button>
-          </div>
-        )}
-
-        {daftarPesan.length > 0 && (
-          <div className="flex gap-1.5 overflow-x-auto pb-0.5">
-            {PERTANYAAN_CEPAT.slice(0, 4).map((pertanyaan) => (
+              <input
+                type="text"
+                maxLength={4000}
+                value={inputPesan}
+                onChange={(e) => setInputPesan(e.target.value)}
+                disabled={sedangMengirim || sedangMuatKonfig || !sudahTerkonfigurasi}
+                placeholder={
+                  !sedangMuatKonfig && !sudahTerkonfigurasi
+                    ? 'Konfigurasi provider & API key pada tab Konfigurasi AI terlebih dahulu...'
+                    : 'Tanyakan rekomendasi sampah, struktur folder rapi, drive penuh, atau RAM & Startup...'
+                }
+                aria-label="Tulis pertanyaan untuk Pembersih Pintar AI"
+                className="flex-1 rounded-xl border border-garis bg-latar px-3.5 py-2.5 text-xs text-utama outline-none transition focus:border-aksen-biru focus-visible:ring-2 focus-visible:ring-aksen-biru disabled:cursor-not-allowed disabled:opacity-60"
+              />
               <button
-                key={pertanyaan}
-                type="button"
-                onClick={() => void kirimPertanyaan(pertanyaan)}
-                disabled={sedangMengirim}
-                className="shrink-0 cursor-pointer rounded-lg border border-garis bg-latar/60 px-2.5 py-1 text-[11px] font-medium text-sekunder transition hover:border-aksen-biru/50 hover:text-utama focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-aksen-biru disabled:cursor-not-allowed disabled:opacity-50"
+                type="submit"
+                disabled={
+                  sedangMengirim ||
+                  sedangMuatKonfig ||
+                  !sudahTerkonfigurasi ||
+                  !inputPesan.trim()
+                }
+                className="inline-flex cursor-pointer items-center gap-2 rounded-xl bg-aksen-biru px-4 py-2.5 text-xs font-semibold text-white shadow-xs transition hover:opacity-90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-aksen-biru disabled:cursor-not-allowed disabled:opacity-55"
               >
-                {pertanyaan}
+                <Send className="h-3.5 w-3.5" aria-hidden="true" />
+                {sedangMengirim ? 'Memproses...' : 'Kirim'}
               </button>
-            ))}
+            </form>
           </div>
-        )}
-
-        <form
-          onSubmit={(e) => {
-            e.preventDefault();
-            void kirimPertanyaan(inputPesan);
-          }}
-          className="flex items-center gap-2.5"
-        >
-          <input
-            type="text"
-            value={inputPesan}
-            onChange={(e) => setInputPesan(e.target.value)}
-            disabled={sedangMengirim}
-            placeholder="Tanyakan rekomendasi sampah, struktur folder rapi, drive penuh, atau RAM & Startup..."
-            aria-label="Tulis pertanyaan untuk Pembersih Pintar AI"
-            className="flex-1 rounded-xl border border-garis bg-latar px-3.5 py-2.5 text-xs text-utama outline-none transition focus:border-aksen-biru focus-visible:ring-2 focus-visible:ring-aksen-biru disabled:cursor-not-allowed disabled:opacity-60"
-          />
-          <button
-            type="submit"
-            disabled={sedangMengirim || !inputPesan.trim()}
-            className="inline-flex cursor-pointer items-center gap-2 rounded-xl bg-aksen-biru px-4 py-2.5 text-xs font-semibold text-white shadow-xs transition hover:opacity-90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-aksen-biru disabled:cursor-not-allowed disabled:opacity-55"
-          >
-            <Send className="h-3.5 w-3.5" aria-hidden="true" />
-            {sedangMengirim ? 'Memproses...' : 'Kirim'}
-          </button>
-        </form>
-      </div>
+        </>
+      )}
 
       <ModalKonfirmasi
         terbuka={Boolean(targetKonfirmasiCleaner)}

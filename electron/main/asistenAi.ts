@@ -1,4 +1,6 @@
+import dns from 'node:dns';
 import fs from 'node:fs';
+import net from 'node:net';
 import path from 'node:path';
 import type {
   GrupProsesRam,
@@ -24,6 +26,7 @@ import { formatByte } from '../../shared/formatUkuran';
 import {
   ambilKonfigAiInternal,
   BASE_URL_GEMINI,
+  cekIpTerlarangSsrf,
   sanitasiPesanErrorAi,
   type KonfigAiInternal,
 } from './konfigAi';
@@ -40,7 +43,9 @@ const TIMEOUT_REQUEST_DEFAULT_MS = 45_000;
 const TIMEOUT_BIANG_KEROK_DEFAULT_MS = 8_000;
 const MAKS_PUTARAN_TOOL = 4;
 const MAKS_PANGGILAN_TOOL = 6;
+const MAKS_PANGGILAN_PRESENTASI = 2;
 const MAKS_RIWAYAT_PESAN = 12;
+const MAKS_BODY_RESPON_BYTE = 4 * 1024 * 1024;
 const MAKS_ENTRI_PER_FOLDER = 80;
 const MAKS_ENTRI_TOTAL_INSPEKSI = 150;
 const BATAS_KANDIDAT_BESAR_BYTE = 50 * 1024 * 1024;
@@ -113,6 +118,7 @@ const PROMPT_SISTEM_CLEANDOWS = [
 export interface AsistenAiDeps {
   ambilKonfigInternal?: () => Promise<KonfigAiInternal>;
   fetchImpl?: typeof fetch;
+  lookupHost?: (hostname: string) => Promise<string[]>;
   envPaths?: EnvPaths;
   isAdmin?: boolean;
   pindaiSemuaSampah?: (opsi: {
@@ -219,15 +225,47 @@ export function kembalikanPathDariLlm(targetPath: string, envPaths: EnvPaths): s
   }
   if (bawah.startsWith('<user_profile>\\') || bawah.startsWith('<user_profile>/')) {
     const sisa = bersih.slice('<USER_PROFILE>'.length + 1);
+    if (POLA_SEGMEN_TRAVERSAL.test(sisa)) {
+      throw new Error('Path target harus berupa path absolut Windows lokal tanpa traversal.');
+    }
     return path.win32.join(profileResolved, sisa);
   }
   return bersih;
 }
 
+function escapeRegexLiteral(teks: string): string {
+  return teks.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
+function samarkanTeksUntukLlm(teks: string, envPaths: EnvPaths): string {
+  const profile = path.win32.resolve(envPaths.userProfile);
+  if (!profile) {
+    return teks;
+  }
+  const pola = Array.from(
+    new Set([profile, profile.replace(/\\/g, '/'), profile.replace(/\\/g, '\\\\')]),
+  )
+    .filter(Boolean)
+    .map(escapeRegexLiteral)
+    .join('|');
+  if (!pola) {
+    return teks;
+  }
+  return teks.replace(new RegExp(pola, 'gi'), '<USER_PROFILE>');
+}
+
+async function ambilRealpathAman(targetPath: string): Promise<string | null> {
+  try {
+    return await fs.promises.realpath(targetPath);
+  } catch {
+    return null;
+  }
+}
+
 function apakahSegmenSensitif(targetNorm: string): boolean {
   const segmenList = targetNorm.split('\\').filter(Boolean);
   for (let i = 0; i < segmenList.length; i += 1) {
-    if (SEGMEN_SENSITIF_AI.has(segmenList[i])) {
+    if (SEGMEN_SENSITIF_AI.has(segmenList[i]) || (i > 0 && segmenList[i].startsWith('.'))) {
       return true;
     }
   }
@@ -316,6 +354,21 @@ function apakahAreaTerlarangInspeksi(dirPath: string, envPaths: EnvPaths): boole
     return true;
   }
 
+  const profileNorm = normalisasiPathWindows(envPaths.userProfile);
+  const indukProfilNorm = profileNorm
+    ? normalisasiPathWindows(path.win32.dirname(envPaths.userProfile))
+    : '';
+  if (
+    indukProfilNorm &&
+    !/^[a-z]:\\$/.test(indukProfilNorm) &&
+    (dirNorm === indukProfilNorm ||
+      (dirNorm.startsWith(`${indukProfilNorm}\\`) &&
+        profileNorm !== '' &&
+        !apakahSamaAtauDalam(profileNorm, dirNorm)))
+  ) {
+    return true;
+  }
+
   const namaBase = path.win32.basename(dirNorm);
   if (namaBase === 'ntuser.dat' || namaBase === 'usrclass.dat' || namaBase.startsWith('ntuser.dat.')) {
     return true;
@@ -365,12 +418,18 @@ export async function bolehDirekomendasikanAiRecycleBin(
     return hasilDasar;
   }
 
+  const realPath = await ambilRealpathAman(targetPath.trim());
+  if (!realPath) {
+    return { boleh: false, alasan: 'Berkas tidak ditemukan atau tidak dapat diverifikasi.' };
+  }
+
   const targetNorm = normalisasiPathWindows(targetPath);
-  if (!targetNorm) {
+  const realNorm = normalisasiPathWindows(realPath);
+  if (!targetNorm || !realNorm) {
     return { boleh: false, alasan: 'Path target tidak valid.' };
   }
 
-  if (apakahDiDalamAppData(targetNorm, envPaths)) {
+  if (apakahDiDalamAppData(targetNorm, envPaths) || apakahDiDalamAppData(realNorm, envPaths)) {
     return {
       boleh: false,
       alasan: 'File di dalam folder AppData aplikasi tidak diizinkan dihapus lewat rekomendasi AI.',
@@ -379,14 +438,15 @@ export async function bolehDirekomendasikanAiRecycleBin(
 
   const profileNorm = normalisasiPathWindows(envPaths.userProfile);
   const indukNorm = normalisasiPathWindows(path.win32.dirname(path.win32.resolve(targetPath.trim())));
-  if (profileNorm && indukNorm === profileNorm) {
+  const indukRealNorm = normalisasiPathWindows(path.win32.dirname(realPath));
+  if (profileNorm && (indukNorm === profileNorm || indukRealNorm === profileNorm)) {
     return {
       boleh: false,
       alasan: 'File di direktori utama profil pengguna dilindungi dari penghapusan otomatis.',
     };
   }
 
-  if (apakahSegmenSensitif(targetNorm)) {
+  if (apakahSegmenSensitif(targetNorm) || apakahSegmenSensitif(realNorm)) {
     return {
       boleh: false,
       alasan: 'File konfigurasi tersembunyi, repositori, atau kredensial tidak boleh dihapus.',
@@ -442,9 +502,14 @@ export async function inspeksiStrukturFolderAman(opsi: {
     throw new Error('Target inspeksi harus berupa folder.');
   }
 
+  const targetReal = await fs.promises.realpath(targetSiap);
+  if (apakahAreaTerlarangInspeksi(targetReal, envPaths)) {
+    throw new Error('Folder sistem Windows, AppData, dan folder kredensial tidak dapat diinspeksi.');
+  }
+
   const kedalamanMaks = Math.min(2, Math.max(1, Math.floor(opsi.kedalamanMaks ?? 2)));
   const antrean: Array<{ dirPath: string; kedalaman: number }> = [
-    { dirPath: targetSiap, kedalaman: 1 },
+    { dirPath: targetReal, kedalaman: 1 },
   ];
   const folderHasil: RingkasanFolderInspeksi[] = [];
   const kandidatMentah: Array<{
@@ -516,14 +581,19 @@ export async function inspeksiStrukturFolderAman(opsi: {
           if (await apakahTautanAtauReparse(fullPath)) {
             continue;
           }
+          const subReal = await ambilRealpathAman(fullPath);
+          if (!subReal || apakahAreaTerlarangInspeksi(subReal, envPaths)) {
+            continue;
+          }
 
+          const pathSamaranSub = samarkanPathUntukLlm(subReal, envPaths);
           daftarSubfolder.push({
-            nama: entri.name,
-            pathSamaran: samarkanPathUntukLlm(fullPath, envPaths),
+            nama: pathSamaranSub === '<USER_PROFILE>' ? '<USER_PROFILE>' : entri.name,
+            pathSamaran: pathSamaranSub,
           });
 
           if (saatIni.kedalaman < kedalamanMaks) {
-            antrean.push({ dirPath: fullPath, kedalaman: saatIni.kedalaman + 1 });
+            antrean.push({ dirPath: subReal, kedalaman: saatIni.kedalaman + 1 });
           }
           continue;
         }
@@ -591,7 +661,7 @@ export async function inspeksiStrukturFolderAman(opsi: {
   }));
 
   return {
-    targetPathSamaran: samarkanPathUntukLlm(targetSiap, envPaths),
+    targetPathSamaran: samarkanPathUntukLlm(targetReal, envPaths),
     folder: folderHasil,
     kandidatFileBesar: kandidatTerbatas,
     terpotongBatas,
@@ -850,8 +920,12 @@ export async function validasiDanPerkayaRekomendasi(
       if (fileId && konteks.kandidatById.has(fileId)) {
         kandidat = konteks.kandidatById.get(fileId);
       } else if (pathMentah) {
-        const pathPulih = kembalikanPathDariLlm(pathMentah, konteks.envPaths);
-        kandidat = konteks.kandidatByPathNorm.get(normalisasiPathWindows(pathPulih));
+        try {
+          const pathPulih = kembalikanPathDariLlm(pathMentah, konteks.envPaths);
+          kandidat = konteks.kandidatByPathNorm.get(normalisasiPathWindows(pathPulih));
+        } catch {
+          continue;
+        }
       }
 
       // Wajib berasal dari output tool nyata pada sesi berjalan (tool-output grounding)
@@ -933,9 +1007,16 @@ export async function validasiDanPerkayaRekomendasi(
       const pathSumber = validasiPathAbsolutLokal(
         kembalikanPathDariLlm(sumberMentah, konteks.envPaths),
       );
-      const terlarang = apakahAreaTerlarangInspeksi(pathSumber, konteks.envPaths);
+      const terlarang =
+        apakahAreaTerlarangInspeksi(pathSumber, konteks.envPaths) ||
+        (await apakahTautanAtauReparse(pathSumber)) ||
+        (await apakahAdaIndukTautan(pathSumber));
       const statsSumber = !terlarang ? await fs.promises.lstat(pathSumber) : null;
-      if (statsSumber && !statsSumber.isSymbolicLink() && statsSumber.isDirectory()) {
+      const realSumber =
+        statsSumber && !statsSumber.isSymbolicLink() && statsSumber.isDirectory()
+          ? await ambilRealpathAman(pathSumber)
+          : null;
+      if (realSumber && !apakahAreaTerlarangInspeksi(realSumber, konteks.envPaths)) {
         const strukturUsulan: ItemFolderUsulanAi[] = [];
         for (const folderItem of rawUsulan.slice(0, 12)) {
           if (typeof folderItem !== 'object' || folderItem === null) {
@@ -959,7 +1040,7 @@ export async function validasiDanPerkayaRekomendasi(
 
         if (strukturUsulan.length > 0) {
           hasil.saranStrukturFolder = {
-            pathSumber,
+            pathSumber: realSumber,
             ringkasanMasalah,
             strukturUsulan,
             catatanKeamanan:
@@ -1227,29 +1308,95 @@ function klasifikasikanErrorFetch(err: unknown, signalUser?: AbortSignal): KodeE
   if (signalUser?.aborted) {
     return 'dibatalkan';
   }
+  if (err instanceof Error && err.name === 'TimeoutError') {
+    return 'gagal';
+  }
   if (err instanceof Error && err.name === 'AbortError') {
     return 'offline';
   }
 
-  const kode =
-    typeof err === 'object' && err !== null && 'code' in err
-      ? String((err as { code?: unknown }).code ?? '')
+  const ambilKode = (obj: unknown): string =>
+    typeof obj === 'object' && obj !== null && 'code' in obj
+      ? String((obj as { code?: unknown }).code ?? '').toUpperCase()
       : '';
+  const kode = ambilKode(err);
+  const kodeCause =
+    typeof err === 'object' && err !== null && 'cause' in err
+      ? ambilKode((err as { cause?: unknown }).cause)
+      : '';
+  const semuaKode = [kode, kodeCause].filter(Boolean);
+
+  for (const k of semuaKode) {
+    if (
+      k.startsWith('CERT_') ||
+      k.startsWith('ERR_TLS_') ||
+      k.startsWith('ERR_SSL_') ||
+      k.includes('UNABLE_TO_VERIFY') ||
+      k.includes('UNABLE_TO_GET_ISSUER_CERT') ||
+      k.includes('SELF_SIGNED') ||
+      k.includes('DEPTH_ZERO') ||
+      k.includes('HOSTNAME_MISMATCH')
+    ) {
+      return 'gagal';
+    }
+  }
+
+  const kodeOffline = new Set([
+    'ENOTFOUND',
+    'EAI_AGAIN',
+    'ECONNREFUSED',
+    'ENETUNREACH',
+    'EHOSTUNREACH',
+    'ECONNRESET',
+    'ETIMEDOUT',
+  ]);
   const teks = err instanceof Error ? err.message.toLowerCase() : String(err).toLowerCase();
 
   if (
-    ['ENOTFOUND', 'EAI_AGAIN', 'ECONNREFUSED', 'ENETUNREACH', 'EHOSTUNREACH', 'ECONNRESET', 'ETIMEDOUT'].includes(
-      kode.toUpperCase(),
-    ) ||
+    semuaKode.some((k) => kodeOffline.has(k)) ||
     teks.includes('fetch failed') ||
     teks.includes('enotfound') ||
-    teks.includes('network') ||
-    teks.includes('timeout')
+    teks.includes('network')
   ) {
     return 'offline';
   }
 
   return 'gagal';
+}
+
+function ekstrakPesanErrorFetch(err: unknown): string {
+  if (err instanceof Error) {
+    if (err.message === 'fetch failed' && typeof err.cause === 'object' && err.cause !== null) {
+      const causeMsg =
+        'message' in err.cause && typeof (err.cause as { message?: unknown }).message === 'string'
+          ? (err.cause as { message: string }).message.trim()
+          : '';
+      const causeCode =
+        'code' in err.cause && typeof (err.cause as { code?: unknown }).code === 'string'
+          ? (err.cause as { code: string }).code.trim()
+          : '';
+      if (causeMsg && causeCode && !causeMsg.includes(causeCode)) {
+        return `${causeMsg} (${causeCode})`;
+      }
+      if (causeMsg || causeCode) {
+        return causeMsg || causeCode;
+      }
+    }
+    return err.message;
+  }
+  return String(err);
+}
+
+function parseObjekJsonAman(teks: string): Record<string, unknown> | null {
+  try {
+    const parsed = JSON.parse(teks) as unknown;
+    if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) {
+      return null;
+    }
+    return parsed as Record<string, unknown>;
+  } catch {
+    return null;
+  }
 }
 
 function klasifikasikanHttpError(status: number, isiTeks: string): KodeErrorAi {
@@ -1290,13 +1437,13 @@ function buatPesanRamahError(
     case 'offline':
       return 'Tidak dapat terhubung ke layanan AI. Fitur Pembersih Pintar membutuhkan koneksi internet, sedangkan fitur Cleandows lainnya tetap dapat digunakan secara offline.';
     case 'belum-konfig':
-      return 'API key AI belum dikonfigurasi. Buka Pengaturan AI di atas untuk memasukkan API key Gemini, OpenAI, Groq, atau OpenRouter Anda.';
+      return 'API key AI belum dikonfigurasi. Buka tab Konfigurasi AI untuk memasukkan API key Gemini, OpenAI, Groq, atau OpenRouter Anda.';
     case 'auth':
-      return 'API key AI ditolak oleh provider (401/403). Periksa kembali API key Anda di Pengaturan AI.';
+      return 'API key AI ditolak oleh provider (401/403). Periksa kembali API key Anda pada tab Konfigurasi AI.';
     case 'rate-limit':
       return 'Batas permintaan (rate limit / kuota) API AI tercapai. Tunggu sebentar lalu coba lagi.';
     case 'model-invalid':
-      return 'Nama model AI tidak ditemukan atau tidak didukung pada endpoint ini. Periksa nama model di Pengaturan AI.';
+      return 'Nama model AI tidak ditemukan atau tidak didukung pada endpoint ini. Periksa nama model pada tab Konfigurasi AI.';
     case 'dibatalkan':
       return 'Permintaan AI dibatalkan oleh pengguna.';
     default: {
@@ -1309,15 +1456,69 @@ function buatPesanRamahError(
   }
 }
 
+async function defaultDnsLookup(hostname: string): Promise<string[]> {
+  const hasil = await dns.promises.lookup(hostname, { all: true, verbatim: true });
+  return hasil.map((item) => item.address);
+}
+
+async function bacaBodyResTerbatas(res: Response, maksByte: number): Promise<string> {
+  if (!res.body || typeof res.body.getReader !== 'function') {
+    const teks = await res.text();
+    if (Buffer.byteLength(teks, 'utf8') > maksByte) {
+      throw new Error('Ukuran respons dari API AI melebihi batas aman (4 MB).');
+    }
+    return teks;
+  }
+
+  const reader = res.body.getReader();
+  const decoder = new TextDecoder('utf-8');
+  let totalByte = 0;
+  const bagian: string[] = [];
+
+  try {
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) {
+        break;
+      }
+      if (value) {
+        totalByte += value.byteLength;
+        if (totalByte > maksByte) {
+          await reader.cancel().catch(() => {});
+          throw new Error('Ukuran respons dari API AI melebihi batas aman (4 MB).');
+        }
+        bagian.push(decoder.decode(value, { stream: true }));
+      }
+    }
+    bagian.push(decoder.decode());
+    return bagian.join('');
+  } finally {
+    reader.releaseLock();
+  }
+}
+
 async function fetchJsonDenganTimeout(
   url: string,
   init: RequestInit,
   timeoutMs: number,
   fetchFn: typeof fetch,
   signalInduk?: AbortSignal,
+  lookupFn?: (hostname: string) => Promise<string[]>,
 ): Promise<{ ok: boolean; status: number; teks: string }> {
+  if (lookupFn) {
+    const parsed = new URL(url);
+    const hostBersih = parsed.hostname.replace(/^\[/, '').replace(/\]$/, '');
+    if (net.isIP(hostBersih) === 0) {
+      const daftarIp = await lookupFn(hostBersih);
+      if (daftarIp.length === 0 || daftarIp.some((ip) => cekIpTerlarangSsrf(ip))) {
+        throw new Error('Host endpoint mengarah ke alamat IP lokal/privat yang tidak diizinkan.');
+      }
+    }
+  }
+
   const controllerGabungan = new AbortController();
   const tanganiAbortInduk = () => controllerGabungan.abort();
+  let karenaTimeout = false;
 
   if (signalInduk) {
     if (signalInduk.aborted) {
@@ -1328,6 +1529,7 @@ async function fetchJsonDenganTimeout(
   }
 
   const timerId = setTimeout(() => {
+    karenaTimeout = true;
     controllerGabungan.abort();
   }, timeoutMs);
 
@@ -1340,16 +1542,100 @@ async function fetchJsonDenganTimeout(
     if (res.status >= 300 && res.status < 400) {
       throw new Error('Endpoint API melakukan pengalihan (redirect) yang diblokir demi keamanan.');
     }
-    const teks = await res.text();
+    const teks = await bacaBodyResTerbatas(res, MAKS_BODY_RESPON_BYTE);
     return {
       ok: res.ok,
       status: res.status,
       teks,
     };
+  } catch (err) {
+    if (karenaTimeout && !signalInduk?.aborted) {
+      const errTimeout = new Error('Permintaan ke layanan AI melebihi batas waktu tunggu.');
+      errTimeout.name = 'TimeoutError';
+      throw errTimeout;
+    }
+    throw err;
   } finally {
     clearTimeout(timerId);
     signalInduk?.removeEventListener('abort', tanganiAbortInduk);
   }
+}
+
+function normalisasiRiwayatPercakapan(riwayat: PesanRiwayatAi[]): PesanRiwayatAi[] {
+  const potongan = riwayat.slice(-MAKS_RIWAYAT_PESAN);
+  const gabungan: PesanRiwayatAi[] = [];
+
+  for (const item of potongan) {
+    const teks = item.teks.trim();
+    if (!teks) {
+      continue;
+    }
+    if (gabungan.length === 0 && item.peran !== 'user') {
+      continue;
+    }
+    const terakhir = gabungan[gabungan.length - 1];
+    if (terakhir && terakhir.peran === item.peran) {
+      terakhir.teks = `${terakhir.teks}\n${teks}`;
+    } else {
+      gabungan.push({ peran: item.peran, teks });
+    }
+  }
+
+  if (gabungan.length > 0 && gabungan[gabungan.length - 1].peran === 'user') {
+    gabungan.pop();
+  }
+
+  return gabungan;
+}
+
+function ekstrakPesanErrorJson(
+  json: Record<string, unknown>,
+  apiKey?: string | null,
+): string | null {
+  const errObj = json.error;
+  if (errObj === undefined || errObj === null) {
+    return null;
+  }
+  if (typeof errObj === 'string' && errObj.trim()) {
+    return sanitasiPesanErrorAi(errObj, apiKey) || 'Layanan AI melaporkan error.';
+  }
+  if (typeof errObj === 'object' && !Array.isArray(errObj)) {
+    const msg = (errObj as { message?: unknown }).message;
+    if (typeof msg === 'string' && msg.trim()) {
+      return sanitasiPesanErrorAi(msg, apiKey) || 'Layanan AI melaporkan error.';
+    }
+  }
+  return 'Layanan AI melaporkan error pada respons.';
+}
+
+function ekstrakTeksContentOpenAi(message: Record<string, unknown> | undefined): string {
+  if (!message) {
+    return '';
+  }
+  if (typeof message.content === 'string') {
+    return message.content.trim();
+  }
+  if (Array.isArray(message.content)) {
+    const bagian = message.content
+      .map((item) => {
+        if (typeof item === 'string') {
+          return item;
+        }
+        if (typeof item === 'object' && item !== null && 'text' in item) {
+          const val = (item as { text?: unknown }).text;
+          return typeof val === 'string' ? val : '';
+        }
+        return '';
+      })
+      .filter(Boolean);
+    if (bagian.length > 0) {
+      return bagian.join('\n').trim();
+    }
+  }
+  if (typeof message.refusal === 'string' && message.refusal.trim()) {
+    return message.refusal.trim();
+  }
+  return '';
 }
 
 function ekstrakJsonDariTeks(teks: string): RekomendasiMentahAi | null {
@@ -1394,15 +1680,16 @@ async function jalankanLoopGemini(opsi: {
 }> {
   const fetchFn = opsi.deps.fetchImpl ?? globalThis.fetch;
   const timeoutMs = opsi.deps.timeoutRequestMs ?? TIMEOUT_REQUEST_DEFAULT_MS;
+  const lookupFn = opsi.deps.lookupHost ?? (opsi.deps.fetchImpl ? undefined : defaultDnsLookup);
   const url = `${BASE_URL_GEMINI}/v1beta/models/${encodeURIComponent(opsi.konfig.model)}:generateContent`;
   const deklarasi = buatDeklarasiTools();
 
-  const contents: Array<Record<string, unknown>> = opsi.riwayat
-    .slice(-MAKS_RIWAYAT_PESAN)
-    .map((item) => ({
+  const contents: Array<Record<string, unknown>> = normalisasiRiwayatPercakapan(opsi.riwayat).map(
+    (item) => ({
       role: item.peran === 'asisten' ? 'model' : 'user',
       parts: [{ text: item.teks }],
-    }));
+    }),
+  );
 
   const teksUserFinal = opsi.konteksTambahanText
     ? `${opsi.pesan}\n\n[Konteks perangkat Cleandows terkini (format JSON)]:\n${opsi.konteksTambahanText}`
@@ -1414,6 +1701,7 @@ async function jalankanLoopGemini(opsi: {
   });
 
   let jumlahPanggilTool = 0;
+  let jumlahPanggilPresentasi = 0;
 
   for (let putaran = 0; putaran < (opsi.pakaiTools ? MAKS_PUTARAN_TOOL + 1 : 1); putaran += 1) {
     if (opsi.signal.aborted) {
@@ -1453,6 +1741,7 @@ async function jalankanLoopGemini(opsi: {
         timeoutMs,
         fetchFn,
         opsi.signal,
+        lookupFn,
       );
     } catch (err) {
       const kode = klasifikasikanErrorFetch(err, opsi.signal);
@@ -1460,10 +1749,7 @@ async function jalankanLoopGemini(opsi: {
         teksAkhir: '',
         error: {
           kode,
-          detail: sanitasiPesanErrorAi(
-            err instanceof Error ? err.message : String(err),
-            opsi.konfig.apiKey,
-          ),
+          detail: sanitasiPesanErrorAi(ekstrakPesanErrorFetch(err), opsi.konfig.apiKey),
         },
       };
     }
@@ -1481,20 +1767,49 @@ async function jalankanLoopGemini(opsi: {
       };
     }
 
-    let json: Record<string, unknown>;
-    try {
-      json = JSON.parse(res.teks) as Record<string, unknown>;
-    } catch {
+    const json = parseObjekJsonAman(res.teks);
+    if (!json) {
       return {
         teksAkhir: '',
-        error: { kode: 'gagal', detail: 'Respons dari API Gemini bukan JSON yang valid.' },
+        error: { kode: 'gagal', detail: 'Respons dari API Gemini bukan objek JSON yang valid.' },
+      };
+    }
+
+    const errorJson = ekstrakPesanErrorJson(json, opsi.konfig.apiKey);
+    if (errorJson) {
+      return { teksAkhir: '', error: { kode: 'gagal', detail: errorJson } };
+    }
+
+    const promptFeedback =
+      typeof json.promptFeedback === 'object' && json.promptFeedback !== null
+        ? (json.promptFeedback as { blockReason?: unknown })
+        : undefined;
+    if (typeof promptFeedback?.blockReason === 'string' && promptFeedback.blockReason) {
+      return {
+        teksAkhir: '',
+        error: {
+          kode: 'gagal',
+          detail: `Permintaan diblokir oleh filter keamanan provider AI (${promptFeedback.blockReason}).`,
+        },
       };
     }
 
     const candidates = Array.isArray(json.candidates) ? json.candidates : [];
-    const kandidatPertama = candidates[0] as Record<string, unknown> | undefined;
-    const content = kandidatPertama?.content as Record<string, unknown> | undefined;
-    const parts = Array.isArray(content?.parts) ? (content.parts as Array<Record<string, unknown>>) : [];
+    const kandidatPertama =
+      typeof candidates[0] === 'object' && candidates[0] !== null
+        ? (candidates[0] as Record<string, unknown>)
+        : undefined;
+    const finishReason =
+      typeof kandidatPertama?.finishReason === 'string' ? kandidatPertama.finishReason : '';
+    const content =
+      typeof kandidatPertama?.content === 'object' && kandidatPertama.content !== null
+        ? (kandidatPertama.content as Record<string, unknown>)
+        : undefined;
+    const parts = Array.isArray(content?.parts)
+      ? content.parts.filter(
+          (part): part is Record<string, unknown> => typeof part === 'object' && part !== null,
+        )
+      : [];
 
     const functionCalls = parts.filter(
       (part) => typeof part.functionCall === 'object' && part.functionCall !== null,
@@ -1508,8 +1823,15 @@ async function jalankanLoopGemini(opsi: {
     if (!opsi.pakaiTools || functionCalls.length === 0 || putaran >= MAKS_PUTARAN_TOOL) {
       if (opsi.pakaiTools && functionCalls.length > 0 && putaran >= MAKS_PUTARAN_TOOL) {
         for (const part of functionCalls) {
+          if (opsi.signal.aborted) {
+            return { teksAkhir: '', error: { kode: 'dibatalkan', detail: '' } };
+          }
           const call = part.functionCall as { name?: unknown; args?: unknown };
-          if (call.name === 'sajikan_rekomendasi_cleandows') {
+          if (
+            call.name === 'sajikan_rekomendasi_cleandows' &&
+            jumlahPanggilPresentasi < MAKS_PANGGILAN_PRESENTASI
+          ) {
+            jumlahPanggilPresentasi += 1;
             const args =
               typeof call.args === 'object' && call.args !== null && !Array.isArray(call.args)
                 ? (call.args as Record<string, unknown>)
@@ -1525,6 +1847,18 @@ async function jalankanLoopGemini(opsi: {
           }
         }
       }
+      if (opsi.signal.aborted) {
+        return { teksAkhir: '', error: { kode: 'dibatalkan', detail: '' } };
+      }
+      if (candidates.length === 0 || (!teksBagian && !opsi.konteks.rekomendasiFinal)) {
+        const detailKosong = ['SAFETY', 'RECITATION', 'PROHIBITED_CONTENT'].includes(finishReason)
+          ? `Respons diblokir oleh filter keamanan provider AI (${finishReason}).`
+          : 'Layanan AI mengembalikan respons kosong.';
+        return {
+          teksAkhir: '',
+          error: { kode: 'gagal', detail: detailKosong },
+        };
+      }
       return {
         teksAkhir:
           teksBagian ||
@@ -1537,23 +1871,39 @@ async function jalankanLoopGemini(opsi: {
 
     const partResponsTool: Array<Record<string, unknown>> = [];
     for (const part of functionCalls) {
-      if (jumlahPanggilTool >= MAKS_PANGGILAN_TOOL) {
+      if (opsi.signal.aborted) {
+        return { teksAkhir: '', error: { kode: 'dibatalkan', detail: '' } };
+      }
+      const call = part.functionCall as { name?: unknown; args?: unknown };
+      const namaTool = typeof call.name === 'string' ? call.name : '';
+
+      if (namaTool === 'sajikan_rekomendasi_cleandows') {
+        if (jumlahPanggilPresentasi >= MAKS_PANGGILAN_PRESENTASI) {
+          partResponsTool.push({
+            functionResponse: {
+              name: namaTool,
+              response: { error: 'Batas panggilan sajikan_rekomendasi_cleandows tercapai.' },
+            },
+          });
+          continue;
+        }
+        jumlahPanggilPresentasi += 1;
+      } else if (jumlahPanggilTool >= MAKS_PANGGILAN_TOOL) {
         partResponsTool.push({
           functionResponse: {
-            name: String((part.functionCall as Record<string, unknown>).name ?? 'tool'),
+            name: namaTool || 'tool',
             response: { error: 'Batas jumlah pemanggilan tool per pesan telah tercapai.' },
           },
         });
         continue;
+      } else {
+        jumlahPanggilTool += 1;
       }
 
-      const call = part.functionCall as { name?: unknown; args?: unknown };
-      const namaTool = typeof call.name === 'string' ? call.name : '';
       const args =
         typeof call.args === 'object' && call.args !== null && !Array.isArray(call.args)
           ? (call.args as Record<string, unknown>)
           : {};
-      jumlahPanggilTool += 1;
 
       try {
         const hasilTool = await eksekusiToolLokal(
@@ -1575,9 +1925,12 @@ async function jalankanLoopGemini(opsi: {
           functionResponse: {
             name: namaTool,
             response: {
-              error: sanitasiPesanErrorAi(
-                err instanceof Error ? err.message : String(err),
-                opsi.konfig.apiKey,
+              error: samarkanTeksUntukLlm(
+                sanitasiPesanErrorAi(
+                  err instanceof Error ? err.message : String(err),
+                  opsi.konfig.apiKey,
+                ),
+                opsi.konteks.envPaths,
               ),
             },
           },
@@ -1615,6 +1968,7 @@ async function jalankanLoopOpenAiCompatible(opsi: {
 }> {
   const fetchFn = opsi.deps.fetchImpl ?? globalThis.fetch;
   const timeoutMs = opsi.deps.timeoutRequestMs ?? TIMEOUT_REQUEST_DEFAULT_MS;
+  const lookupFn = opsi.deps.lookupHost ?? (opsi.deps.fetchImpl ? undefined : defaultDnsLookup);
   const url = `${opsi.konfig.baseUrl}/chat/completions`;
   const tools = buatDeklarasiTools().map((def) => ({
     type: 'function',
@@ -1623,7 +1977,7 @@ async function jalankanLoopOpenAiCompatible(opsi: {
 
   const messages: Array<Record<string, unknown>> = [
     { role: 'system', content: PROMPT_SISTEM_CLEANDOWS },
-    ...opsi.riwayat.slice(-MAKS_RIWAYAT_PESAN).map((item) => ({
+    ...normalisasiRiwayatPercakapan(opsi.riwayat).map((item) => ({
       role: item.peran === 'asisten' ? 'assistant' : 'user',
       content: item.teks,
     })),
@@ -1636,6 +1990,7 @@ async function jalankanLoopOpenAiCompatible(opsi: {
   ];
 
   let jumlahPanggilTool = 0;
+  let jumlahPanggilPresentasi = 0;
 
   for (let putaran = 0; putaran < (opsi.pakaiTools ? MAKS_PUTARAN_TOOL + 1 : 1); putaran += 1) {
     if (opsi.signal.aborted) {
@@ -1671,6 +2026,7 @@ async function jalankanLoopOpenAiCompatible(opsi: {
         timeoutMs,
         fetchFn,
         opsi.signal,
+        lookupFn,
       );
     } catch (err) {
       const kode = klasifikasikanErrorFetch(err, opsi.signal);
@@ -1678,10 +2034,7 @@ async function jalankanLoopOpenAiCompatible(opsi: {
         teksAkhir: '',
         error: {
           kode,
-          detail: sanitasiPesanErrorAi(
-            err instanceof Error ? err.message : String(err),
-            opsi.konfig.apiKey,
-          ),
+          detail: sanitasiPesanErrorAi(ekstrakPesanErrorFetch(err), opsi.konfig.apiKey),
         },
       };
     }
@@ -1699,29 +2052,50 @@ async function jalankanLoopOpenAiCompatible(opsi: {
       };
     }
 
-    let json: Record<string, unknown>;
-    try {
-      json = JSON.parse(res.teks) as Record<string, unknown>;
-    } catch {
+    const json = parseObjekJsonAman(res.teks);
+    if (!json) {
       return {
         teksAkhir: '',
-        error: { kode: 'gagal', detail: 'Respons dari API OpenAI-compatible bukan JSON yang valid.' },
+        error: {
+          kode: 'gagal',
+          detail: 'Respons dari API OpenAI-compatible bukan objek JSON yang valid.',
+        },
       };
     }
 
+    const errorJson = ekstrakPesanErrorJson(json, opsi.konfig.apiKey);
+    if (errorJson) {
+      return { teksAkhir: '', error: { kode: 'gagal', detail: errorJson } };
+    }
+
     const choices = Array.isArray(json.choices) ? json.choices : [];
-    const choicePertama = choices[0] as Record<string, unknown> | undefined;
-    const message = choicePertama?.message as Record<string, unknown> | undefined;
+    const choicePertama =
+      typeof choices[0] === 'object' && choices[0] !== null
+        ? (choices[0] as Record<string, unknown>)
+        : undefined;
+    const message =
+      typeof choicePertama?.message === 'object' && choicePertama.message !== null
+        ? (choicePertama.message as Record<string, unknown>)
+        : undefined;
     const toolCalls = Array.isArray(message?.tool_calls)
-      ? (message.tool_calls as Array<Record<string, unknown>>)
+      ? message.tool_calls.filter(
+          (call): call is Record<string, unknown> => typeof call === 'object' && call !== null,
+        )
       : [];
-    const teksContent = typeof message?.content === 'string' ? message.content.trim() : '';
+    const teksContent = ekstrakTeksContentOpenAi(message);
 
     if (!opsi.pakaiTools || toolCalls.length === 0 || putaran >= MAKS_PUTARAN_TOOL) {
       if (opsi.pakaiTools && toolCalls.length > 0 && putaran >= MAKS_PUTARAN_TOOL) {
         for (const call of toolCalls) {
+          if (opsi.signal.aborted) {
+            return { teksAkhir: '', error: { kode: 'dibatalkan', detail: '' } };
+          }
           const fnObj = (call.function ?? {}) as { name?: unknown; arguments?: unknown };
-          if (fnObj.name === 'sajikan_rekomendasi_cleandows') {
+          if (
+            fnObj.name === 'sajikan_rekomendasi_cleandows' &&
+            jumlahPanggilPresentasi < MAKS_PANGGILAN_PRESENTASI
+          ) {
+            jumlahPanggilPresentasi += 1;
             let args: Record<string, unknown> = {};
             if (typeof fnObj.arguments === 'string' && fnObj.arguments.trim()) {
               try {
@@ -1746,6 +2120,15 @@ async function jalankanLoopOpenAiCompatible(opsi: {
           }
         }
       }
+      if (opsi.signal.aborted) {
+        return { teksAkhir: '', error: { kode: 'dibatalkan', detail: '' } };
+      }
+      if (choices.length === 0 || (!teksContent && !opsi.konteks.rekomendasiFinal)) {
+        return {
+          teksAkhir: '',
+          error: { kode: 'gagal', detail: 'Layanan AI mengembalikan respons kosong.' },
+        };
+      }
       return {
         teksAkhir:
           teksContent ||
@@ -1757,17 +2140,32 @@ async function jalankanLoopOpenAiCompatible(opsi: {
     messages.push(message!);
 
     for (const call of toolCalls) {
+      if (opsi.signal.aborted) {
+        return { teksAkhir: '', error: { kode: 'dibatalkan', detail: '' } };
+      }
       const callId = typeof call.id === 'string' ? call.id : `call_${jumlahPanggilTool + 1}`;
       const fnObj = (call.function ?? {}) as { name?: unknown; arguments?: unknown };
       const namaTool = typeof fnObj.name === 'string' ? fnObj.name : '';
 
-      if (jumlahPanggilTool >= MAKS_PANGGILAN_TOOL) {
+      if (namaTool === 'sajikan_rekomendasi_cleandows') {
+        if (jumlahPanggilPresentasi >= MAKS_PANGGILAN_PRESENTASI) {
+          messages.push({
+            role: 'tool',
+            tool_call_id: callId,
+            content: JSON.stringify({ error: 'Batas panggilan sajikan_rekomendasi_cleandows tercapai.' }),
+          });
+          continue;
+        }
+        jumlahPanggilPresentasi += 1;
+      } else if (jumlahPanggilTool >= MAKS_PANGGILAN_TOOL) {
         messages.push({
           role: 'tool',
           tool_call_id: callId,
           content: JSON.stringify({ error: 'Batas jumlah pemanggilan tool tercapai.' }),
         });
         continue;
+      } else {
+        jumlahPanggilTool += 1;
       }
 
       let args: Record<string, unknown> = {};
@@ -1784,7 +2182,6 @@ async function jalankanLoopOpenAiCompatible(opsi: {
         args = fnObj.arguments as Record<string, unknown>;
       }
 
-      jumlahPanggilTool += 1;
       try {
         const hasilTool = await eksekusiToolLokal(
           namaTool,
@@ -1804,9 +2201,12 @@ async function jalankanLoopOpenAiCompatible(opsi: {
           role: 'tool',
           tool_call_id: callId,
           content: JSON.stringify({
-            error: sanitasiPesanErrorAi(
-              err instanceof Error ? err.message : String(err),
-              opsi.konfig.apiKey,
+            error: samarkanTeksUntukLlm(
+              sanitasiPesanErrorAi(
+                err instanceof Error ? err.message : String(err),
+                opsi.konfig.apiKey,
+              ),
+              opsi.konteks.envPaths,
             ),
           }),
         });
@@ -1831,10 +2231,10 @@ async function kumpulkanKonteksFallback(
   const bawah = pesan.toLowerCase();
   const dataKonteks: Record<string, unknown> = {};
 
-  const mintaDrive = /\b([a-z]):[\\/]?|\bdrive\b|\bstorage\b|\bstruktur\b|\bfolder\b/i.test(
+  const mintaDrive = /\b([a-z]):(?=[\\/\s]|$)|\bdrive\b|\bstorage\b|\bstruktur\b|\bfolder\b/i.test(
     pesan,
   );
-  if (mintaDrive && deps.daftarDriveLokal) {
+  if (!signal.aborted && mintaDrive && deps.daftarDriveLokal) {
     dataKonteks.daftarDrive = await eksekusiToolLokal(
       'daftar_drive_lokal',
       {},
@@ -1849,7 +2249,7 @@ async function kumpulkanKonteksFallback(
     /\b(sampah|bersih|cleaner|cache|temp|recycle|browser|npm|pip|gradle|penuh|hapus)\b/i.test(
       bawah,
     );
-  if (mintaCleaner && deps.pindaiSemuaSampah) {
+  if (!signal.aborted && mintaCleaner && deps.pindaiSemuaSampah) {
     dataKonteks.cleaner = await eksekusiToolLokal(
       'pindai_sampah_cleaner',
       {},
@@ -1860,9 +2260,9 @@ async function kumpulkanKonteksFallback(
     ).catch(() => null);
   }
 
-  const cocokDrive = /\b([a-zA-Z]):(?:\\|\/|\b)|\bdrive\s+([a-zA-Z])\b/i.exec(pesan);
+  const cocokDrive = /\b([a-zA-Z]):(?=[\\/\s]|$)|\bdrive\s+([a-zA-Z])\b/i.exec(pesan);
   const hurufDrive = cocokDrive ? cocokDrive[1] ?? cocokDrive[2] : undefined;
-  if (hurufDrive && deps.pindaiBiangKerokUmum) {
+  if (!signal.aborted && hurufDrive) {
     const root = `${hurufDrive.toUpperCase()}:\\`;
     if (/\b(struktur|folder|rapi|rapih|tata)\b/i.test(bawah)) {
       dataKonteks.strukturFolder = await eksekusiToolLokal(
@@ -1873,7 +2273,7 @@ async function kumpulkanKonteksFallback(
         signal,
         onProgress,
       ).catch(() => null);
-    } else {
+    } else if (deps.pindaiBiangKerokUmum) {
       dataKonteks.biangKerok = await eksekusiToolLokal(
         'ringkasan_biang_kerok',
         { driveRoot: root },
@@ -1885,7 +2285,7 @@ async function kumpulkanKonteksFallback(
     }
   }
 
-  if (/\b(ram|memori|memory|startup|lambat|berat|proses)\b/i.test(bawah)) {
+  if (!signal.aborted && /\b(ram|memori|memory|startup|lambat|berat|proses)\b/i.test(bawah)) {
     dataKonteks.ramStartup = await eksekusiToolLokal(
       'ringkasan_ram_startup',
       {},
@@ -1918,6 +2318,7 @@ export async function ujiKoneksiAi(
   }
 
   const fetchFn = deps.fetchImpl ?? globalThis.fetch;
+  const lookupFn = deps.lookupHost ?? (deps.fetchImpl ? undefined : defaultDnsLookup);
   const timeoutMs = Math.min(deps.timeoutRequestMs ?? TIMEOUT_REQUEST_DEFAULT_MS, 20_000);
 
   try {
@@ -1939,6 +2340,7 @@ export async function ujiKoneksiAi(
             timeoutMs,
             fetchFn,
             signal,
+            lookupFn,
           )
         : await fetchJsonDenganTimeout(
             `${konfig.baseUrl}/chat/completions`,
@@ -1958,6 +2360,7 @@ export async function ujiKoneksiAi(
             timeoutMs,
             fetchFn,
             signal,
+            lookupFn,
           );
 
     if (!res.ok) {
@@ -1966,6 +2369,36 @@ export async function ujiKoneksiAi(
         berhasil: false,
         kodeError: kode,
         pesan: buatPesanRamahError(kode, sanitasiPesanErrorAi(res.teks, konfig.apiKey)),
+      };
+    }
+
+    const json = parseObjekJsonAman(res.teks);
+    if (!json) {
+      return {
+        berhasil: false,
+        kodeError: 'gagal',
+        pesan: 'Endpoint tidak mengembalikan respons JSON API AI yang valid.',
+      };
+    }
+
+    const errorJson = ekstrakPesanErrorJson(json, konfig.apiKey);
+    if (errorJson) {
+      return {
+        berhasil: false,
+        kodeError: 'gagal',
+        pesan: errorJson,
+      };
+    }
+
+    const strukturValid =
+      konfig.provider === 'gemini'
+        ? Array.isArray(json.candidates)
+        : Array.isArray(json.choices);
+    if (!strukturValid) {
+      return {
+        berhasil: false,
+        kodeError: 'gagal',
+        pesan: 'Format respons endpoint tidak sesuai spesifikasi API AI yang dipilih.',
       };
     }
 
@@ -1980,7 +2413,7 @@ export async function ujiKoneksiAi(
       kodeError: kode,
       pesan: buatPesanRamahError(
         kode,
-        sanitasiPesanErrorAi(err instanceof Error ? err.message : String(err), konfig.apiKey),
+        sanitasiPesanErrorAi(ekstrakPesanErrorFetch(err), konfig.apiKey),
       ),
     };
   }
@@ -2064,6 +2497,15 @@ export async function kirimPesanAsistenAi(
       });
     }
 
+    if (controllerLokal.signal.aborted) {
+      return {
+        berhasil: false,
+        kodeError: 'dibatalkan',
+        teksJawaban: buatPesanRamahError('dibatalkan', ''),
+        ...(konteks.toolDipanggil.length > 0 ? { toolDipanggil: konteks.toolDipanggil } : {}),
+      };
+    }
+
     if (hasilLoop.error) {
       return {
         berhasil: false,
@@ -2080,9 +2522,19 @@ export async function kirimPesanAsistenAi(
     if (!finalRekomendasi) {
       const jsonDariTeks = ekstrakJsonDariTeks(teksJawaban);
       if (jsonDariTeks) {
-        finalRekomendasi = await validasiDanPerkayaRekomendasi(jsonDariTeks, konteks);
-        if (finalRekomendasi.teksJawaban) {
-          teksJawaban = finalRekomendasi.teksJawaban;
+        try {
+          finalRekomendasi = await validasiDanPerkayaRekomendasi(jsonDariTeks, konteks);
+          if (finalRekomendasi.teksJawaban) {
+            teksJawaban = finalRekomendasi.teksJawaban;
+          } else if (
+            finalRekomendasi.rekomendasiCleaner ||
+            finalRekomendasi.rekomendasiRecycleBin ||
+            finalRekomendasi.saranStrukturFolder
+          ) {
+            teksJawaban = 'Analisis selesai. Silakan tinjau rekomendasi di bawah ini.';
+          }
+        } catch {
+          finalRekomendasi = undefined;
         }
       }
     }

@@ -855,5 +855,31 @@ describe('registerIpc', () => {
     expect(signalAi?.aborted).toBe(true);
     selesaikanAi?.();
     await expect(janji).resolves.toMatchObject({ kodeError: 'dibatalkan' });
+
+    // Uji cachePohonDrive di-invalidasi saat cleaner:bersihkan dan detektif:pindahRecycleBin serta signalAplikasi diteruskan ke ai:ujiKoneksi
+    const batalApp = new AbortController();
+    const cacheDitemukanSaatTanya: boolean[] = [];
+    const harnessCache = buatHarnessIpc({
+      signalAplikasi: batalApp.signal,
+      aiUjiKoneksi: vi.fn(async (opsi) => {
+        expect(opsi?.signal).toBe(batalApp.signal);
+        return { berhasil: true, pesan: 'OK' };
+      }),
+      aiKirimPesan: vi.fn(async (opsi) => {
+        cacheDitemukanSaatTanya.push(Boolean(opsi.ambilCachePohonDrive('C:\\')));
+        return { berhasil: true, teksJawaban: 'OK' };
+      }),
+    });
+
+    await harnessCache.invoke(CHANNEL_IPC.aiUjiKoneksi);
+    await harnessCache.invoke(CHANNEL_IPC.scanDetektifStorage, 'C:\\');
+    await harnessCache.invoke(CHANNEL_IPC.aiKirimPesan, { pesan: 'Cek C', riwayat: [] });
+    await harnessCache.invoke(CHANNEL_IPC.bersihkanSampah, ['user-temp']);
+    await harnessCache.invoke(CHANNEL_IPC.aiKirimPesan, { pesan: 'Cek C lagi', riwayat: [] });
+    await harnessCache.invoke(CHANNEL_IPC.scanDetektifStorage, 'C:\\');
+    await harnessCache.invoke(CHANNEL_IPC.pindahRecycleBin, 'C:\\Downloads\\big.iso');
+    await harnessCache.invoke(CHANNEL_IPC.aiKirimPesan, { pesan: 'Cek C ketiga', riwayat: [] });
+
+    expect(cacheDitemukanSaatTanya).toEqual([true, false, false]);
   });
 });

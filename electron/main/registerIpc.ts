@@ -91,7 +91,7 @@ export interface IpcServices {
   }) => Promise<{ berhasil: boolean; alasan?: string }>;
   aiAmbilKonfig: () => Promise<KonfigAiPublik>;
   aiSimpanKonfig: (input: InputSimpanKonfigAi) => Promise<KonfigAiPublik>;
-  aiUjiKoneksi: () => Promise<HasilUjiKoneksiAi>;
+  aiUjiKoneksi: (opsi?: { signal?: AbortSignal }) => Promise<HasilUjiKoneksiAi>;
   aiKirimPesan: (opsi: {
     pesan: string;
     riwayat: PesanRiwayatAi[];
@@ -376,12 +376,27 @@ function validasiPayloadPesanAi(raw: unknown): {
   return { pesan: pesanBersih, riwayat };
 }
 
+const TTL_CACHE_POHON_MS = 5 * 60 * 1000;
+
 export function daftarHandlerIpc(ipcMain: IpcMainLike, deps: IpcServices): void {
   const controllerPerScope = new Map<ScopeOperasi, AbortController>();
   const promisePerScope = new Map<ScopeOperasi, Promise<unknown>>();
-  const cachePohonDrive = new Map<string, NodeStorage>();
+  const cachePohonDrive = new Map<string, { node: NodeStorage; disimpanPadaMs: number }>();
   let cacheStatusAdmin: StatusModeAdmin | null = null;
   let janjiModeAdminAktif: Promise<HasilRelaunchAdmin> | null = null;
+
+  const ambilCachePohonValid = (driveRoot: string): NodeStorage | undefined => {
+    const kunci = driveRoot.trim().toLowerCase();
+    const entri = cachePohonDrive.get(kunci);
+    if (!entri) {
+      return undefined;
+    }
+    if (Date.now() - entri.disimpanPadaMs > TTL_CACHE_POHON_MS) {
+      cachePohonDrive.delete(kunci);
+      return undefined;
+    }
+    return entri.node;
+  };
 
   const ambilStatusAdmin = async (): Promise<StatusModeAdmin> => {
     if (!cacheStatusAdmin) {
@@ -515,16 +530,20 @@ export function daftarHandlerIpc(ipcMain: IpcMainLike, deps: IpcServices): void 
       const kategoriIds = validasiKategoriIds(rawKategoriIds);
       return jalankanDenganAbort('cleaner', async (controller) => {
         const statusAdmin = await ambilStatusAdmin();
-        return deps.bersihkanKategoriTerpilih({
-          kategoriIds,
-          isAdmin: statusAdmin.isAdmin,
-          signal: controller.signal,
-          onProgress: (progress) => {
-            if (!controller.signal.aborted) {
-              kirimProgress(event, CHANNEL_IPC.progressBersih, { ...progress, scope: 'cleaner' });
-            }
-          },
-        });
+        try {
+          return await deps.bersihkanKategoriTerpilih({
+            kategoriIds,
+            isAdmin: statusAdmin.isAdmin,
+            signal: controller.signal,
+            onProgress: (progress) => {
+              if (!controller.signal.aborted) {
+                kirimProgress(event, CHANNEL_IPC.progressBersih, { ...progress, scope: 'cleaner' });
+              }
+            },
+          });
+        } finally {
+          cachePohonDrive.clear();
+        }
       });
     },
   );
@@ -557,12 +576,19 @@ export function daftarHandlerIpc(ipcMain: IpcMainLike, deps: IpcServices): void 
           });
 
           if (!hasil.dibatalkan) {
+            const sekarang = Date.now();
             if (driveRoots.length === 1) {
-              cachePohonDrive.set(driveRoots[0].toLowerCase(), hasil.pohonRoot);
+              cachePohonDrive.set(driveRoots[0].toLowerCase(), {
+                node: hasil.pohonRoot,
+                disimpanPadaMs: sekarang,
+              });
             } else {
               for (const anak of hasil.pohonRoot.anak ?? []) {
                 if (/^[a-zA-Z]:\\$/.test(anak.path)) {
-                  cachePohonDrive.set(anak.path.toLowerCase(), anak);
+                  cachePohonDrive.set(anak.path.toLowerCase(), {
+                    node: anak,
+                    disimpanPadaMs: sekarang,
+                  });
                 }
               }
             }
@@ -586,7 +612,16 @@ export function daftarHandlerIpc(ipcMain: IpcMainLike, deps: IpcServices): void 
     CHANNEL_IPC.pindahRecycleBin,
     async (_event, rawTargetPath): Promise<{ berhasil: boolean; alasan?: string }> => {
       const targetPath = validasiPathAbsolutLokal(rawTargetPath);
-      return deps.pindahItemKeRecycleBin(targetPath);
+      const hasil = await deps.pindahItemKeRecycleBin(targetPath);
+      if (hasil.berhasil) {
+        const huruf = targetPath[0]?.toLowerCase();
+        if (huruf && /[a-z]/.test(huruf)) {
+          cachePohonDrive.delete(`${huruf}:\\`);
+        } else {
+          cachePohonDrive.clear();
+        }
+      }
+      return hasil;
     },
   );
 
@@ -643,7 +678,7 @@ export function daftarHandlerIpc(ipcMain: IpcMainLike, deps: IpcServices): void 
   );
 
   ipcMain.handle(CHANNEL_IPC.aiUjiKoneksi, async (): Promise<HasilUjiKoneksiAi> => {
-    return deps.aiUjiKoneksi();
+    return deps.aiUjiKoneksi({ signal: deps.signalAplikasi });
   });
 
   ipcMain.handle(
@@ -662,7 +697,7 @@ export function daftarHandlerIpc(ipcMain: IpcMainLike, deps: IpcServices): void 
               kirimProgress(event, CHANNEL_IPC.progressScan, { ...progress, scope: 'ai' });
             }
           },
-          ambilCachePohonDrive: (driveRoot) => cachePohonDrive.get(driveRoot.trim().toLowerCase()),
+          ambilCachePohonDrive: (driveRoot) => ambilCachePohonValid(driveRoot),
         });
       });
     },

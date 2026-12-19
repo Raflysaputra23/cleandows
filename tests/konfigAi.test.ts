@@ -200,8 +200,10 @@ describe('konfigAi', () => {
     const urlTerlarang = [
       'http://api.openai.com/v1',
       'https://localhost/v1',
+      'https://localhost./v1',
       'https://sub.localhost/v1',
       'https://printer.local/v1',
+      'https://metadata.google.internal./v1',
       'https://127.0.0.1/v1',
       'https://10.0.0.5/v1',
       'https://172.16.0.1/v1',
@@ -209,12 +211,19 @@ describe('konfigAi', () => {
       'https://169.254.169.254/latest/meta-data',
       'https://[::1]/v1',
       'https://[fe90::1]/v1',
+      'https://[ff02::1]/v1',
+      'https://[fec0::1]/v1',
+      'https://[64:ff9b::127.0.0.1]/v1',
+      'https://[::127.0.0.1]/v1',
       'https://user:pass@api.openai.com/v1',
       'https://api.openai.com/v1?key=abc',
     ];
     for (const kandidat of urlTerlarang) {
       expect(() => validasiBaseUrlAi('openai-compatible', kandidat)).toThrow();
     }
+    expect(validasiBaseUrlAi('openai-compatible', 'https://[2001:4860:4860::8888]/v1')).toBe(
+      'https://[2001:4860:4860::8888]/v1',
+    );
 
     expect(validasiModelAi('meta-llama/llama-3.3-70b-instruct')).toBe(
       'meta-llama/llama-3.3-70b-instruct',
@@ -230,5 +239,66 @@ describe('konfigAi', () => {
     expect(sanitasiPesanErrorAi('Gagal memanggil kunci-khusus-123', 'kunci-khusus-123')).not.toContain(
       'kunci-khusus-123',
     );
+  });
+
+  it('menolak dekripsi API key secara fail-closed jika field provider atau baseUrl di berkas konfig korup', async () => {
+    const userDataDir = buatTempDirUji('cleandows-konfig-korup-');
+    const safeStorage = buatMockSafeStorage(true);
+
+    await simpanKonfigAi(
+      {
+        provider: 'openai-compatible',
+        model: 'gpt-4o-mini',
+        baseUrl: 'https://api.openai.com/v1',
+        apiKey: 'sk-RahasiaKorup12345',
+      },
+      { userDataDir, safeStorage },
+    );
+
+    const filePath = path.join(userDataDir, 'cleandows-ai-config.json');
+    const jsonKorup = JSON.parse(fs.readFileSync(filePath, 'utf8')) as Record<string, unknown>;
+    jsonKorup.baseUrl = 'http://tidak-aman.example.com';
+    fs.writeFileSync(filePath, JSON.stringify(jsonKorup), 'utf8');
+
+    const internal = await ambilKonfigAiInternal({ userDataDir, safeStorage });
+    expect(internal.sudahAdaApiKey).toBe(false);
+    expect(internal.apiKey).toBeNull();
+
+    // Jika baseUrl hilang atau kosong pada openai-compatible, tetap fail-closed
+    delete jsonKorup.baseUrl;
+    fs.writeFileSync(filePath, JSON.stringify(jsonKorup), 'utf8');
+    const internalTanpaBaseUrl = await ambilKonfigAiInternal({ userDataDir, safeStorage });
+    expect(internalTanpaBaseUrl.sudahAdaApiKey).toBe(false);
+    expect(internalTanpaBaseUrl.apiKey).toBeNull();
+
+    // simpanKonfigAi tanpa apiKey baru tidak boleh menghidupkan kembali key dari konfig korup tanpa baseUrl
+    const hasilSimpanTanpaBaseUrl = await simpanKonfigAi(
+      { provider: 'openai-compatible', model: 'gpt-4o-mini', baseUrl: 'https://api.openai.com/v1' },
+      { userDataDir, safeStorage }
+    );
+    expect(hasilSimpanTanpaBaseUrl.sudahAdaApiKey).toBe(false);
+
+    // Jika file tersimpan sebelumnya dirusak dengan query string (?x=1), simpan ulang juga tetap fail-closed
+    const kunciQueryKorup = safeStorage.encryptString('sk-rahasia-query-korup-1234').toString('base64');
+    fs.writeFileSync(
+      filePath,
+      JSON.stringify({
+        provider: 'openai-compatible',
+        baseUrl: 'https://api.openai.com/v1?x=1',
+        model: 'gpt-4o-mini',
+        apiKeyTerenkripsiBase64: kunciQueryKorup,
+        petunjukApiKey: '****1234',
+        diperbaruiPada: new Date().toISOString(),
+      }),
+      'utf8'
+    );
+    const hasilSimpanQueryKorup = await simpanKonfigAi(
+      { provider: 'openai-compatible', model: 'gpt-4o-mini', baseUrl: 'https://api.openai.com/v1' },
+      { userDataDir, safeStorage }
+    );
+    expect(hasilSimpanQueryKorup.sudahAdaApiKey).toBe(false);
+    const internalAkhir = await ambilKonfigAiInternal({ userDataDir, safeStorage });
+    expect(internalAkhir.sudahAdaApiKey).toBe(false);
+    expect(internalAkhir.apiKey).toBeNull();
   });
 });

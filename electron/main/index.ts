@@ -188,7 +188,7 @@ if (!dapatLock) {
         ubahStatusStartup: (opsi) => ubahStatusStartup(opsi),
         aiAmbilKonfig: () => ambilKonfigAiPublik(),
         aiSimpanKonfig: (input) => simpanKonfigAi(input),
-        aiUjiKoneksi: () => ujiKoneksiAi(),
+        aiUjiKoneksi: (opsi) => ujiKoneksiAi({}, opsi?.signal),
         aiKirimPesan: (opsi) =>
           kirimPesanAsistenAi(
             {

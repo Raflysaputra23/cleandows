@@ -598,4 +598,273 @@ describe('asistenAi', () => {
     expect(hasilTimeout.berhasil).toBe(true);
     expect(signalBiang?.aborted).toBe(true);
   });
+
+  it('menolak DNS SSRF, traversal <USER_PROFILE>, C:\\PROGRA~1, HTML 200 di ujiKoneksiAi, serta menormalisasi riwayat dan kuota rekomendasi', async () => {
+    const rootDir = buatTempDirUji('cleandows-ai-hardening-');
+    const envPaths = buatEnvFixture(rootDir);
+
+    const konfigOpenAi: KonfigAiInternal = {
+      provider: 'openai-compatible',
+      model: 'gpt-4o-mini',
+      baseUrl: 'https://api.openai.com/v1',
+      sudahAdaApiKey: true,
+      petunjukApiKey: '****5555',
+      apiKey: 'sk-MockHardening5555',
+    };
+
+    const hasilDnsSsrf = await ujiKoneksiAi({
+      ambilKonfigInternal: async () => konfigOpenAi,
+      lookupHost: async () => ['127.0.0.1'],
+      fetchImpl: vi.fn() as unknown as typeof fetch,
+    });
+    expect(hasilDnsSsrf.berhasil).toBe(false);
+    expect(hasilDnsSsrf.pesan).toMatch(/IP lokal|privat/i);
+
+    const hasilHtml200 = await ujiKoneksiAi({
+      ambilKonfigInternal: async () => konfigOpenAi,
+      fetchImpl: vi.fn(async () => new Response('<html>Login</html>', { status: 200 })) as unknown as typeof fetch,
+    });
+    expect(hasilHtml200.berhasil).toBe(false);
+    expect(hasilHtml200.pesan).toMatch(/JSON/i);
+
+    // Traversal <USER_PROFILE>\.. serta inspeksi C:\Users harus diblokir
+    fs.mkdirSync(envPaths.userProfile, { recursive: true });
+    await expect(
+      inspeksiStrukturFolderAman({ targetPath: '<USER_PROFILE>\\..', envPaths }),
+    ).rejects.toThrow(/traversal/i);
+    await expect(
+      inspeksiStrukturFolderAman({ targetPath: path.dirname(envPaths.userProfile), envPaths }),
+    ).rejects.toThrow();
+
+    if (fs.existsSync('C:\\PROGRA~1')) {
+      await expect(
+        inspeksiStrukturFolderAman({ targetPath: 'C:\\PROGRA~1', envPaths }),
+      ).rejects.toThrow();
+    }
+
+    // Uji normalisasi riwayat (awalan asisten & user berturut-turut) + kuota sajikan_rekomendasi_cleandows setelah 6 tool baca + array content
+    let callsCount = 0;
+    const fetchKuota = vi.fn(async (_url: RequestInfo | URL, init?: RequestInit) => {
+      callsCount += 1;
+      const body = JSON.parse(String(init?.body ?? '{}')) as {
+        messages: Array<{ role: string; content: unknown }>;
+      };
+      if (callsCount === 1) {
+        const peranRiwayat = body.messages.map((m) => m.role);
+        expect(peranRiwayat).toEqual(['system', 'user', 'assistant', 'user']);
+        return new Response(
+          JSON.stringify({
+            choices: [
+              {
+                message: {
+                  role: 'assistant',
+                  tool_calls: Array.from({ length: 6 }, (_, idx) => ({
+                    id: `call_read_${idx}`,
+                    type: 'function',
+                    function: { name: 'daftar_drive_lokal', arguments: '{}' },
+                  })),
+                },
+              },
+            ],
+          }),
+          { status: 200 },
+        );
+      }
+      if (callsCount === 2) {
+        return new Response(
+          JSON.stringify({
+            choices: [
+              {
+                message: {
+                  role: 'assistant',
+                  tool_calls: [
+                    {
+                      id: 'call_present',
+                      type: 'function',
+                      function: {
+                        name: 'sajikan_rekomendasi_cleandows',
+                        arguments: JSON.stringify({
+                          teksJawaban: 'Ringkasan tersedia setelah 6 pembacaan.',
+                        }),
+                      },
+                    },
+                  ],
+                },
+              },
+            ],
+          }),
+          { status: 200 },
+        );
+      }
+      return new Response(
+        JSON.stringify({
+          choices: [
+            {
+              message: {
+                role: 'assistant',
+                content: [{ type: 'text', text: 'Jawaban blok teks array berhasil dibaca.' }],
+              },
+            },
+          ],
+        }),
+        { status: 200 },
+      );
+    }) as unknown as typeof fetch;
+
+    const hasilNormalisasi = await kirimPesanAsistenAi(
+      {
+        pesan: 'Analisis lengkap',
+        riwayat: [
+          { peran: 'asisten', teks: 'Salam pembuka yatim' },
+          { peran: 'user', teks: 'Tanya 1' },
+          { peran: 'asisten', teks: 'Jawab 1' },
+          { peran: 'user', teks: 'Tanya gagal sebelumnya' },
+        ],
+      },
+      {
+        ambilKonfigInternal: async () => konfigOpenAi,
+        fetchImpl: fetchKuota,
+        envPaths,
+        daftarDriveLokal: async () => [],
+      },
+    );
+    expect(hasilNormalisasi.berhasil).toBe(true);
+    expect(hasilNormalisasi.teksJawaban).toBe('Jawaban blok teks array berhasil dibaca.');
+    expect(hasilNormalisasi.toolDipanggil).toContain('sajikan_rekomendasi_cleandows');
+
+    // Uji Gemini SAFETY block mengembalikan error bukan sukses palsu
+    const hasilSafety = await kirimPesanAsistenAi(
+      { pesan: 'Tes safety', riwayat: [] },
+      {
+        ambilKonfigInternal: async () => ({
+          ...konfigOpenAi,
+          provider: 'gemini',
+          model: 'gemini-2.5-flash',
+        }),
+        fetchImpl: vi.fn(
+          async () =>
+            new Response(
+              JSON.stringify({ candidates: [{ finishReason: 'SAFETY' }] }),
+              { status: 200 },
+            ),
+        ) as unknown as typeof fetch,
+      },
+    );
+    expect(hasilSafety.berhasil).toBe(false);
+    expect(hasilSafety.teksJawaban).toContain('SAFETY');
+
+    // Uji regex fallback drive pada format "D: penuh" tanpa backslash
+    let pathInspeksiFallback: string | undefined;
+    const hasilFallbackDrive = await kirimPesanAsistenAi(
+      { pesan: 'Drive D: penuh tolong cek biang keroknya', riwayat: [] },
+      {
+        ambilKonfigInternal: async () => konfigOpenAi,
+        envPaths,
+        pindaiBiangKerokUmum: async (opsi) => {
+          pathInspeksiFallback = opsi.driveRoot;
+          return { fileSistem: [], topAppData: [], installerDownloads: [] };
+        },
+        fetchImpl: vi.fn(async (_u: RequestInfo | URL, init?: RequestInit) => {
+          const bodyObj = JSON.parse(String(init?.body ?? '{}')) as { tools?: unknown };
+          if (bodyObj.tools) {
+            return new Response(
+              JSON.stringify({ error: { message: 'Tools are not supported' } }),
+              { status: 400 },
+            );
+          }
+          return new Response(
+            JSON.stringify({
+              choices: [{ message: { role: 'assistant', content: 'Selesai dianalisis.' } }],
+            }),
+            { status: 200 },
+          );
+        }) as unknown as typeof fetch,
+      },
+    );
+    expect(hasilFallbackDrive.berhasil).toBe(true);
+    expect(hasilFallbackDrive.dipakaiFallback).toBe(true);
+    expect(pathInspeksiFallback).toBe('D:\\');
+
+    // Uji R1 (traversal rekomendasiRecycleBin di fallback & sajikan_rekomendasi), R2 (HTTP 200 null), R3 (abort saat fallback), R4.1 (TLS cause), R4.3 (dot-dir anak)
+    const dirDotClaude = path.join(envPaths.userProfile, '.claude', 'projects');
+    buatFileUkuranCepat(path.join(dirDotClaude, 'backup.zip'), 0, 'abc');
+    await expect(
+      inspeksiStrukturFolderAman({ targetPath: '<USER_PROFILE>\\.claude\\projects', envPaths }),
+    ).rejects.toThrow();
+    expect(
+      (await bolehDirekomendasikanAiRecycleBin(path.join(dirDotClaude, 'backup.zip'), envPaths))
+        .boleh,
+    ).toBe(false);
+
+    const hasilNullJson = await kirimPesanAsistenAi(
+      { pesan: 'Tes null', riwayat: [] },
+      {
+        ambilKonfigInternal: async () => konfigOpenAi,
+        fetchImpl: vi.fn(async () => new Response('null', { status: 200 })) as unknown as typeof fetch,
+      },
+    );
+    expect(hasilNullJson.berhasil).toBe(false);
+    expect(hasilNullJson.kodeError).toBe('gagal');
+
+    const hasilTlsCause = await ujiKoneksiAi({
+      ambilKonfigInternal: async () => konfigOpenAi,
+      fetchImpl: vi.fn().mockRejectedValue(
+        Object.assign(new Error('fetch failed'), {
+          cause: Object.assign(new Error('unable to get local issuer certificate'), {
+            code: 'UNABLE_TO_GET_ISSUER_CERT_LOCALLY',
+          }),
+        }),
+      ) as unknown as typeof fetch,
+    });
+    expect(hasilTlsCause.berhasil).toBe(false);
+    expect(hasilTlsCause.kodeError).toBe('gagal');
+    expect(hasilTlsCause.pesan).toContain('UNABLE_TO_GET_ISSUER_CERT_LOCALLY');
+
+    const controllerAbortFallback = new AbortController();
+    const hasilAbortSaatFallback = await kirimPesanAsistenAi(
+      { pesan: 'Tes abort fallback', riwayat: [], signal: controllerAbortFallback.signal },
+      {
+        ambilKonfigInternal: async () => konfigOpenAi,
+        fetchImpl: vi.fn(async () => {
+          controllerAbortFallback.abort();
+          return new Response(
+            JSON.stringify({ error: { message: 'Tools are not supported' } }),
+            { status: 400 },
+          );
+        }) as unknown as typeof fetch,
+      },
+    );
+    expect(hasilAbortSaatFallback.berhasil).toBe(false);
+    expect(hasilAbortSaatFallback.kodeError).toBe('dibatalkan');
+
+    // JSON teks dengan rekomendasiRecycleBin traversal tidak boleh melempar unhandled rejection
+    const hasilTraversalFallback = await kirimPesanAsistenAi(
+      { pesan: 'Tes fallback json', riwayat: [] },
+      {
+        ambilKonfigInternal: async () => konfigOpenAi,
+        envPaths,
+        fetchImpl: vi.fn(async () =>
+          new Response(
+            JSON.stringify({
+              choices: [
+                {
+                  message: {
+                    role: 'assistant',
+                    content: JSON.stringify({
+                      teksJawaban: 'Aman',
+                      rekomendasiRecycleBin: [
+                        { path: '<USER_PROFILE>\\..\\rahasia.zip', status: 'rekomendasi', alasan: 'Uji' },
+                      ],
+                    }),
+                  },
+                },
+              ],
+            }),
+            { status: 200 },
+          ),
+        ) as unknown as typeof fetch,
+      },
+    );
+    expect(hasilTraversalFallback.berhasil).toBe(true);
+  });
 });
