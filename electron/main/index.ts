@@ -1,3 +1,4 @@
+import fs from 'node:fs';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { app, BrowserWindow, ipcMain } from 'electron';
@@ -61,7 +62,15 @@ function ambilSelfPids(): ReadonlySet<number> {
   return new Set([process.pid, ...app.getAppMetrics().map((metric) => metric.pid)]);
 }
 
+function ambilPathIconAplikasi(): string | undefined {
+  const kandidat = app.isPackaged
+    ? path.join(process.resourcesPath, 'icon.ico')
+    : path.join(__dirname, '../../build/icon.ico');
+  return fs.existsSync(kandidat) ? kandidat : undefined;
+}
+
 function buatJendelaUtama(devServerUrl: string | undefined): BrowserWindow {
+  const pathIcon = ambilPathIconAplikasi();
   const jendela = new BrowserWindow({
     width: 1120,
     height: 720,
@@ -69,6 +78,7 @@ function buatJendelaUtama(devServerUrl: string | undefined): BrowserWindow {
     minHeight: 620,
     autoHideMenuBar: true,
     title: 'Cleandows',
+    ...(pathIcon ? { icon: pathIcon } : {}),
     webPreferences: {
       preload: path.join(__dirname, '../preload/index.js'),
       contextIsolation: true,
@@ -137,6 +147,7 @@ const dapatLock = app.requestSingleInstanceLock();
 if (!dapatLock) {
   app.quit();
 } else {
+  app.setAppUserModelId('com.rafly.cleandows');
   const devServerUrl = ambilDevServerUrl();
 
   app.on('second-instance', () => {

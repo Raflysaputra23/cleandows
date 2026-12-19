@@ -89,7 +89,7 @@ const DAFTAR_PRESET_AI: PresetProviderAi[] = [
     id: 'gemini',
     label: 'Google Gemini',
     provider: 'gemini',
-    model: 'gemini-2.5-flash',
+    model: 'gemini-3.1-flash-lite',
     baseUrl: 'https://generativelanguage.googleapis.com',
   },
   {
@@ -110,7 +110,7 @@ const DAFTAR_PRESET_AI: PresetProviderAi[] = [
     id: 'openrouter',
     label: 'OpenRouter',
     provider: 'openai-compatible',
-    model: 'google/gemini-2.5-flash',
+    model: 'google/gemini-3.1-flash-lite',
     baseUrl: 'https://openrouter.ai/api/v1',
   },
   {
@@ -123,7 +123,7 @@ const DAFTAR_PRESET_AI: PresetProviderAi[] = [
 ];
 
 const PERTANYAAN_CEPAT: string[] = [
-  'Cari sampah yang aman dihapus dan pisahkan yang jangan dihapus',
+  'Cari sampah yang aman dihapus',
   'Analisis drive yang kapasitasnya paling penuh sekarang',
   'Beri saran struktur folder yang rapi untuk Drive D:\\',
   'Cek aplikasi RAM & Startup yang paling memberatkan laptop',
@@ -187,7 +187,7 @@ export function HalamanPembersihPintar({
 
   const [presetAktif, setPresetAktif] = useState<string>('gemini');
   const [providerForm, setProviderForm] = useState<ProviderAi>('gemini');
-  const [modelForm, setModelForm] = useState('gemini-2.5-flash');
+  const [modelForm, setModelForm] = useState('gemini-3.1-flash-lite');
   const [baseUrlForm, setBaseUrlForm] = useState('https://generativelanguage.googleapis.com');
   const [apiKeyForm, setApiKeyForm] = useState('');
   const [sedangSimpanKonfig, setSedangSimpanKonfig] = useState(false);
@@ -648,7 +648,7 @@ export function HalamanPembersihPintar({
         <div className="flex flex-wrap items-start justify-between gap-3">
           <div>
             <div className="flex flex-wrap items-center gap-2">
-              <h1 className="font-judul text-xl font-bold text-utama">Pembersih Pintar (AI)</h1>
+              <h1 className="font-judul text-xl font-bold text-utama">Pembersih Pintar</h1>
               <span
                 className={`inline-flex items-center gap-1 rounded-full border px-2.5 py-0.5 text-[11px] font-semibold ${
                   sedangOnline
@@ -665,7 +665,7 @@ export function HalamanPembersihPintar({
               </span>
 
               {sudahTerkonfigurasi && konfigPublik ? (
-                <span className="inline-flex items-center gap-1 rounded-full border border-garis bg-latar/70 px-2.5 py-0.5 text-[11px] font-medium text-sekunder">
+                <span className="inline-flex items-center gap-1 rounded-full border border-aksen-biru/50 bg-aksen-biru/20 px-2.5 py-0.5 text-[11px] font-medium text-aksen-biru">
                   <Sparkles className="h-3 w-3 text-aksen-biru" aria-hidden="true" />
                   {konfigPublik.provider === 'gemini' ? 'Gemini' : 'OpenAI-Compatible'}:{' '}
                   {konfigPublik.model}
@@ -734,7 +734,7 @@ export function HalamanPembersihPintar({
                 setPesanAksiError(null);
               }}
               disabled={sedangMengirim || daftarPesan.length === 0}
-              className="inline-flex cursor-pointer items-center gap-1.5 rounded-xl border border-garis bg-permukaan px-3 py-2 text-xs font-semibold text-sekunder transition hover:bg-permukaan-2 hover:text-utama focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-aksen-biru disabled:cursor-not-allowed disabled:opacity-50"
+              className="inline-flex cursor-pointer items-center gap-1.5 rounded-xl border border-aksen-merah/50 bg-aksen-merah/20 px-3 py-2 text-xs font-semibold text-aksen-merah transition hover:bg-aksen-merah-30 hover:text-aksen-merah/70 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-aksen-biru disabled:cursor-not-allowed disabled:opacity-50"
             >
               <RotateCcw className="h-3.5 w-3.5" aria-hidden="true" />
               Reset Chat
@@ -755,6 +755,15 @@ export function HalamanPembersihPintar({
       {subTab === 'konfigurasi' ? (
         <div className="flex-1 overflow-y-auto px-6 py-5">
           <div className="mx-auto max-w-4xl space-y-4">
+            <div className="flex items-start gap-3 rounded-2xl border border-aksen-biru/60 bg-aksen-biru/15 p-4 text-xs text-sekunder">
+              <ShieldCheck className="mt-0.5 h-5 w-5 shrink-0 text-aksen-biru" aria-hidden="true" />
+              <div className="space-y-1 leading-relaxed">
+                <p className="font-semibold text-[13px] text-aksen-biru">Keamanan & Privasi Konfigurasi AI</p>
+                <p>
+                  API key Anda dienkripsi secara lokal menggunakan Windows DPAPI dan tidak pernah dikirim ke pihak lain selain endpoint provider yang Anda pilih. AI hanya menerima metadata ukuran serta struktur folder secara baca-saja; dokumen pribadi tidak pernah dibaca, dan penghapusan tetap menunggu konfirmasi Anda.
+                </p>
+              </div>
+            </div>
             <div className="rounded-2xl border border-garis bg-permukaan p-5 shadow-xs">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div className="flex items-center gap-2">
@@ -808,7 +817,7 @@ export function HalamanPembersihPintar({
                     value={modelForm}
                     disabled={sedangSimpanKonfig || sedangUjiKoneksi}
                     onChange={(e) => setModelForm(e.target.value)}
-                    placeholder="mis. gemini-2.5-flash"
+                    placeholder="mis. gemini-3.1-flash-lite"
                     className="w-full rounded-xl border border-garis bg-latar px-3 py-2 text-xs text-utama outline-none transition focus:border-aksen-biru focus-visible:ring-2 focus-visible:ring-aksen-biru disabled:cursor-not-allowed disabled:opacity-60"
                   />
                 </div>
@@ -865,7 +874,7 @@ export function HalamanPembersihPintar({
                   type="button"
                   onClick={() => void tanganiSimpanKonfig(true)}
                   disabled={sedangSimpanKonfig || sedangUjiKoneksi}
-                  className="inline-flex cursor-pointer items-center gap-1.5 rounded-xl border border-garis bg-latar px-3 py-1.5 text-xs font-semibold text-utama transition hover:bg-permukaan-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-aksen-biru disabled:cursor-not-allowed disabled:opacity-50"
+                  className="inline-flex cursor-pointer items-center gap-1.5 rounded-xl border border-aksen-emerald/50 bg-aksen-emerald/20 px-3 py-1.5 text-xs font-semibold text-aksen-emerald transition hover:bg-aksen-emerald/30 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-aksen-emerald disabled:cursor-not-allowed disabled:opacity-50"
                 >
                   {sedangUjiKoneksi ? (
                     <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
@@ -915,22 +924,12 @@ export function HalamanPembersihPintar({
                 </div>
               )}
             </div>
-
-            <div className="flex items-start gap-3 rounded-2xl border border-garis bg-latar/60 p-4 text-xs text-sekunder">
-              <ShieldCheck className="mt-0.5 h-4 w-4 shrink-0 text-aksen-biru" aria-hidden="true" />
-              <div className="space-y-1 leading-relaxed">
-                <p className="font-semibold text-utama">Keamanan & Privasi Konfigurasi AI</p>
-                <p>
-                  API key Anda dienkripsi secara lokal menggunakan Windows DPAPI dan tidak pernah dikirim ke pihak lain selain endpoint provider yang Anda pilih. AI hanya menerima metadata ukuran serta struktur folder secara baca-saja; dokumen pribadi tidak pernah dibaca, dan penghapusan tetap menunggu konfirmasi Anda.
-                </p>
-              </div>
-            </div>
           </div>
         </div>
       ) : (
         <>
           <div className="flex-1 space-y-4 overflow-y-auto px-6 py-5">
-            {!isAdmin && (
+            {/* {!isAdmin && (
               <div className="flex items-center justify-between gap-3 rounded-xl border border-aksen-amber/30 bg-aksen-amber/10 px-4 py-2 text-xs text-aksen-amber">
                 <div className="flex items-center gap-2">
                   <ShieldAlert className="h-4 w-4 shrink-0" aria-hidden="true" />
@@ -941,12 +940,12 @@ export function HalamanPembersihPintar({
                 <button
                   type="button"
                   onClick={onMintaModeAdmin}
-                  className="shrink-0 cursor-pointer rounded-lg border border-aksen-amber/40 bg-permukaan/70 px-2.5 py-1 text-[11px] font-semibold text-aksen-amber transition hover:bg-permukaan focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-aksen-amber"
+                  className="shrink-0 cursor-pointer rounded-lg border border-aksen-amber/50 bg-aksen-amber/20 px-2.5 py-1 text-[11px] font-semibold text-aksen-amber transition hover:bg-aksen-amber/30 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-aksen-amber"
                 >
                   Aktifkan Mode Admin
                 </button>
               </div>
-            )}
+            )} */}
 
             {daftarPesan.length === 0 ? (
               sedangMuatKonfig ? (
@@ -985,10 +984,10 @@ export function HalamanPembersihPintar({
                     Asisten Pembersih Pintar Cleandows
                   </h2>
                   <p className="mt-1.5 max-w-lg text-xs leading-relaxed text-sekunder">
-                    Tanyakan seputar pembersihan sampah Windows, analisis kapasitas drive, saran merapikan struktur folder, serta RAM & Startup. AI hanya memilih dan merekomendasikan - penghapusan tetap menunggu konfirmasi Anda.
+                    Tanyakan seputar pembersihan sampah Windows, analisis kapasitas drive, saran merapikan struktur folder, serta RAM & Startup. AI hanya memilih dan merekomendasikan, penghapusan tetap menunggu konfirmasi Anda.
                   </p>
 
-                  <div className="mt-5 flex max-w-2xl flex-wrap justify-center gap-2">
+                  <div className="mt-5 flex flex-wrap justify-center gap-2">
                     {PERTANYAAN_CEPAT.map((pertanyaan) => (
                       <button
                         key={pertanyaan}

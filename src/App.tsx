@@ -9,12 +9,13 @@ import {
   RefreshCw,
   Shield,
   ShieldAlert,
-  Sparkles,
   Sun,
+  Trash2,
   X,
 } from 'lucide-react';
 import { formatByte, hitungPersentase } from '@shared/formatUkuran';
 import type { StatusAwalAplikasi } from '@shared/types';
+import logoCleandows from '@/assets/logo.png';
 import { HalamanCleaner } from '@/pages/HalamanCleaner';
 import { HalamanDetektifStorage } from '@/pages/HalamanDetektifStorage';
 import { HalamanPembersihPintar } from '@/pages/HalamanPembersihPintar';
@@ -104,9 +105,14 @@ export default function App() {
     <div className="flex h-screen flex-col bg-latar text-utama">
       <header className="flex shrink-0 flex-wrap items-center justify-between gap-4 border-b border-garis bg-permukaan/95 px-5 py-3 shadow-xs">
         <div className="flex items-center gap-3">
-          <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-gradient-to-br from-aksen-biru to-blue-600 text-white shadow-sm ring-1 ring-white/15">
-            <Sparkles className="h-5 w-5" aria-hidden="true" />
-          </div>
+          <img
+            src={logoCleandows}
+            alt="Logo Cleandows"
+            width={44}
+            height={44}
+            draggable={false}
+            className="h-11 w-11 shrink-0 object-contain select-none"
+          />
           <div>
             <span className="font-judul text-base font-bold tracking-tight text-utama">
               Cleandows
@@ -215,7 +221,7 @@ export default function App() {
                   : 'text-sekunder hover:bg-permukaan-2 hover:text-utama'
               }`}
             >
-              <Sparkles className="h-4 w-4 shrink-0" aria-hidden="true" />
+              <Trash2 className="h-4 w-4 shrink-0" aria-hidden="true" />
               Cleaner
             </button>
 

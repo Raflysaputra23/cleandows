@@ -2,12 +2,17 @@ appId: com.rafly.cleandows
 productName: Cleandows
 directories:
   output: release
+  buildResources: build
 files:
   - dist/**
   - dist-electron/**
   - package.json
   - '!**/*.map'
   - '!node_modules/**'
+extraResources:
+  - from: build/icon.ico
+    to: icon.ico
 win:
+  icon: build/icon.ico
   target:
     - dir

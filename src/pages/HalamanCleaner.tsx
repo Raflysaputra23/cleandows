@@ -9,8 +9,10 @@ import {
   Code2,
   Cpu,
   Download,
+  FileSearch,
   FileWarning,
   FolderOpen,
+  FolderSearch,
   Globe,
   HardDrive,
   Image,
@@ -657,7 +659,7 @@ export function HalamanCleaner({
         {!hasilScan && !sedangScan && (
           <div className="flex flex-col items-center justify-center rounded-2xl border border-dashed border-garis bg-permukaan/50 px-6 py-14 text-center">
             <div className="flex h-12 w-12 items-center justify-center rounded-2xl bg-aksen-biru/15 text-aksen-biru">
-              <Sparkles className="h-6 w-6" />
+              <FolderSearch className="h-6 w-6" />
             </div>
             <h2 className="mt-4 text-base font-semibold text-utama">
               Siap Memeriksa Ruang Sampah
