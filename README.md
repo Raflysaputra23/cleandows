@@ -70,8 +70,6 @@ npm run dev
 - **`npm run build`** — Mem-build bundle frontend (`dist/`) dan Electron (`dist-electron/`).
 - **`npm run dist:dir`** — Mem-build dan mengemas aplikasi desktop Windows siap pakai ke `release/win-unpacked/Cleandows.exe`.
 
-> **Catatan Pengujian Junction:** Sebagian unit test di `tests/` membuat NTFS directory junction sementara; jalankan terminal dengan izin yang mendukung pembuatan junction di Windows bila diperlukan.
-
 ---
 
 ## Struktur Proyek
