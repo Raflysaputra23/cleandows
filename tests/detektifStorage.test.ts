@@ -826,4 +826,128 @@ describe('detektifStorage', () => {
     expect(hasilBatal.pohonRoot.anak).toHaveLength(1);
     expect(hasilBatal.pohonRoot.ukuranByte).toBe(512);
   });
+
+  it('tidak menampilkan catatan AppData/Downloads di drive lain saat drive tersebut ikut dipilih namun dibatalkan sebelum dipindai, serta menjaga persen progres tetap monotonik pada partisi tanpa ukuran terpakai', async () => {
+    const hasilParsialDenganC = gabungkanHasilDetektifStorage(
+      [
+        {
+          driveRoot: 'D:\\',
+          pohonRoot: {
+            nama: 'D:\\',
+            path: 'D:\\',
+            ukuranByte: 2048,
+            apakahFolder: true,
+            aksesDitolak: false,
+            bolehPindahRecycleBin: false,
+            anak: [],
+          },
+          biangKerok: {
+            fileSistem: [],
+            topAppData: [],
+            installerDownloads: [],
+            appDataDiDriveLain: 'C:\\',
+            downloadsDiDriveLain: 'C:\\',
+          },
+        },
+      ],
+      ['D:\\', 'C:\\'],
+      true,
+    );
+
+    expect(hasilParsialDenganC.biangKerok.appDataDiDriveLain).toBeUndefined();
+    expect(hasilParsialDenganC.biangKerok.downloadsDiDriveLain).toBeUndefined();
+
+    const hasilTanpaC = gabungkanHasilDetektifStorage(
+      [
+        {
+          driveRoot: 'D:\\',
+          pohonRoot: {
+            nama: 'D:\\',
+            path: 'D:\\',
+            ukuranByte: 2048,
+            apakahFolder: true,
+            aksesDitolak: false,
+            bolehPindahRecycleBin: false,
+            anak: [],
+          },
+          biangKerok: {
+            fileSistem: [],
+            topAppData: [],
+            installerDownloads: [],
+            appDataDiDriveLain: 'C:\\',
+            downloadsDiDriveLain: 'C:\\',
+          },
+        },
+      ],
+      ['D:\\', 'E:\\'],
+      true,
+    );
+
+    expect(hasilTanpaC.biangKerok.appDataDiDriveLain).toBe('C:\\');
+    expect(hasilTanpaC.biangKerok.downloadsDiDriveLain).toBe('C:\\');
+
+    const progresTercatat: ProgressScan[] = [];
+    await pindaiMultiDriveStorage({
+      driveRoots: ['C:\\', 'D:\\'],
+      onProgress: (p) => progresTercatat.push(p),
+      pindaiPohon: async (opsi) => {
+        if (opsi.rootPath === 'C:\\') {
+          opsi.onProgress?.({
+            tahap: 'pohon-storage',
+            labelAktif: 'C:\\Users',
+            persen: 80,
+            terhitungByte: 4000,
+          });
+          opsi.onProgress?.({
+            tahap: 'pohon-storage',
+            labelAktif: 'C:\\',
+            persen: 92,
+            terhitungByte: 5000,
+          });
+          return {
+            nama: 'C:\\',
+            path: 'C:\\',
+            ukuranByte: 5000,
+            apakahFolder: true,
+            aksesDitolak: false,
+            bolehPindahRecycleBin: false,
+            anak: [],
+          };
+        }
+
+        // Simulasikan drive kosong atau metadata kapasitas tidak tersedia sehingga persen undefined
+        opsi.onProgress?.({
+          tahap: 'pohon-storage',
+          labelAktif: 'D:\\Kosong',
+          terhitungByte: 0,
+        });
+        return {
+          nama: 'D:\\',
+          path: 'D:\\',
+          ukuranByte: 0,
+          apakahFolder: true,
+          aksesDitolak: false,
+          bolehPindahRecycleBin: false,
+          anak: [],
+        };
+      },
+      pindaiBiangKerok: async (opsi): Promise<HasilDetektifStorage['biangKerok']> => {
+        opsi.onProgress?.({
+          tahap: 'biang-kerok',
+          labelAktif: 'Menyelesaikan...',
+          persen: 100,
+        });
+        return { fileSistem: [], topAppData: [], installerDownloads: [] };
+      },
+    });
+
+    expect(progresTercatat.length).toBeGreaterThanOrEqual(4);
+    expect(progresTercatat.every((p) => typeof p.persen === 'number')).toBe(true);
+    for (let i = 1; i < progresTercatat.length; i += 1) {
+      expect(progresTercatat[i].persen!).toBeGreaterThanOrEqual(progresTercatat[i - 1].persen!);
+    }
+    const eventDriveKosong = progresTercatat.find((p) => p.labelAktif.includes('D:\\Kosong'));
+    expect(eventDriveKosong?.persen).toBeGreaterThanOrEqual(50);
+    expect(progresTercatat[progresTercatat.length - 1].persen).toBe(100);
+  });
 });

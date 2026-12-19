@@ -1141,17 +1141,28 @@ export function gabungkanHasilDetektifStorage(
     (a, b) => b.ukuranByte - a.ukuranByte,
   );
 
-  // Tampilkan info lokasi drive lain hanya jika seluruh drive terpilih memang tidak memuatnya
+  // Tampilkan info lokasi drive lain hanya jika seluruh drive terpilih dan terindeks memang tidak memuatnya
+  const driveTerpilihNorm = new Set(
+    driveRootsTerpilih.map((root) => normalisasiPathWindows(root)),
+  );
   const adaDriveTanpaAppDataLain = daftarHasil.some((h) => !h.biangKerok.appDataDiDriveLain);
-  const appDataDiDriveLain =
+  const kandidatAppDataLain =
     daftarHasil.length > 0 && !adaDriveTanpaAppDataLain
       ? daftarHasil.map((h) => h.biangKerok.appDataDiDriveLain).find(Boolean)
       : undefined;
+  const appDataDiDriveLain =
+    kandidatAppDataLain && !driveTerpilihNorm.has(normalisasiPathWindows(kandidatAppDataLain))
+      ? kandidatAppDataLain
+      : undefined;
 
   const adaDriveTanpaDownloadsLain = daftarHasil.some((h) => !h.biangKerok.downloadsDiDriveLain);
-  const downloadsDiDriveLain =
+  const kandidatDownloadsLain =
     daftarHasil.length > 0 && !adaDriveTanpaDownloadsLain
       ? daftarHasil.map((h) => h.biangKerok.downloadsDiDriveLain).find(Boolean)
+      : undefined;
+  const downloadsDiDriveLain =
+    kandidatDownloadsLain && !driveTerpilihNorm.has(normalisasiPathWindows(kandidatDownloadsLain))
+      ? kandidatDownloadsLain
       : undefined;
 
   return {
@@ -1270,7 +1281,7 @@ export async function pindaiMultiDriveStorage(opsi: {
         return;
       }
 
-      let persenBaru: number | undefined;
+      let persenBaru = persenTertinggi;
       if (typeof progress.persen === 'number' && Number.isFinite(progress.persen)) {
         const persenLokal = Math.min(100, Math.max(0, progress.persen));
         const terpetakan = Math.round(
@@ -1288,7 +1299,7 @@ export async function pindaiMultiDriveStorage(opsi: {
         ...progress,
         labelAktif,
         terhitungByte: akumulasiByteSelesai + (progress.terhitungByte ?? 0),
-        ...(persenBaru !== undefined ? { persen: persenBaru } : {}),
+        persen: persenBaru,
       });
     };
 
