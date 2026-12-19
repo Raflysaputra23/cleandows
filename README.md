@@ -84,4 +84,14 @@ npm run dev
 
 ---
 
+## Lisensi
+Hak cipta dilindungi undang-undang — **All Rights Reserved (Personal-Use Source-Available)**.
+
+- Pengguna individu **diizinkan** meng-clone, mem-build, dan menjalankan aplikasi ini apa adanya hanya untuk penggunaan pribadi dan non-komersial di perangkat milik sendiri.
+- **Dilarang keras** memodifikasi, mendistribusikan ulang, menjual, mem-rebrand, atau menggunakan kode sumber maupun binary aplikasi ini untuk tujuan komersial tanpa izin tertulis terlebih dahulu dari pemegang hak cipta (**M. Rafly Saputra**).
+
+Ketentuan lengkap dapat dilihat pada berkas [LICENSE](./LICENSE).
+
+---
+
 **Author:** M. Rafly Saputra

@@ -4,6 +4,7 @@
   "private": true,
   "description": "Aplikasi desktop pembersih Windows interaktif aman",
   "author": "M. Rafly Saputra",
+  "license": "UNLICENSED",
   "main": "dist-electron/main/index.js",
   "scripts": {
     "dev": "concurrently --kill-others-on-fail \"vite\" \"cross-env CLEANDOWS_DEV=1 node scripts/build-electron.mjs && wait-on http://localhost:5173 && cross-env VITE_DEV_SERVER_URL=http://localhost:5173 electron .\"",
