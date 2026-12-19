@@ -21,7 +21,13 @@ Aplikasi desktop **Windows 10 / Windows 11** interaktif untuk membersihkan sampa
 - **Tutup Aplikasi Aman:** Mendukung penutupan halus dan tutup paksa untuk aplikasi non-sistem dengan verifikasi PID agar tidak salah menutup proses inti Windows maupun aplikasi Cleandows sendiri.
 - **Manajer Startup:** Membaca entri startup Windows (`HKCU`/`HKLM Run`, `Run32`, folder Startup) dengan toggle aktif/nonaktif berbasis `StartupApproved`.
 
-### 4. Antarmuka & Tema
+### 4. Pembersih Pintar (AI Agent - v2.0.0)
+- **Asisten Chat Khusus Cleandows:** Dilengkapi tombol *quick prompts*, dukungan percakapan natural, dan *domain guardrail* khusus pembersihan serta penataan Windows.
+- **BYOK Multi-Provider & Enkripsi DPAPI:** Mendukung **Google Gemini** dan **OpenAI-Compatible** (**OpenAI**, **Groq**, **OpenRouter**, serta endpoint HTTPS kustom). API key pribadi disimpan terenkripsi lokal memakai Electron `safeStorage` (DPAPI Windows).
+- **Hybrid Offline + Online:** Seluruh fitur inti (`Cleaner`, `Detektif Storage`, `RAM & Startup`) tetap berjalan **100% offline**. Hanya **Pembersih Pintar** yang membutuhkan internet serta menampilkan pesan fallback ramah saat perangkat sedang offline.
+- **Pemilih Sampah & Saran Struktur Folder (Baca-Saja):** AI memindai kondisi perangkat secara baca-saja, memvalidasi hasil terhadap guard keamanan Cleandows, lalu menampilkan daftar rekomendasi hapus vs jangan dihapus serta rencana struktur folder rapi. Eksekusi pembersihan tetap menunggu konfirmasi pengguna.
+
+### 5. Antarmuka & Tema
 - Mendukung tema **Gelap** (default) dan **Terang**, tipografi offline **Space Grotesk** + **Poppins**, serta ikon **Lucide**.
 
 ---
@@ -46,6 +52,7 @@ Aplikasi desktop **Windows 10 / Windows 11** interaktif untuk membersihkan sampa
 - **Khusus Windows 10 / Windows 11 (64-bit):** Aplikasi ini **belum mendukung Linux maupun macOS** karena mengandalkan Windows PowerShell, API Win32, Registry `StartupApproved`, elevasi UAC, serta struktur path dan sistem berkas NTFS Windows.
 - **Kebutuhan Mode Admin (UAC):** Pembersihan kategori Area Sistem (Windows Temp, Windows Update, Delivery Optimization, System Logs/Dumps), akses sebagian folder sistem terlindungi di Detektif Storage, penutupan aplikasi berelevasi, serta pengaturan startup `HKLM` memerlukan **Mode Admin**.
 - **File Sedang Dipakai & Grace Period:** File atau cache yang sedang dikunci proses aktif (termasuk browser yang masih berjalan) serta file sementara di `Temp` yang berusia `<= 5 menit` otomatis dilewati demi stabilitas aplikasi yang sedang berjalan.
+- **Konektivitas AI (Mode Hybrid):** Menu **Pembersih Pintar** membutuhkan koneksi internet dan API key pribadi (BYOK) dari pengguna; saat perangkat offline, hanya tab AI yang menunda permintaan sementara seluruh fitur utama tetap berjalan normal offline.
 - **Target Packaging:** Perintah `npm run dist:dir` menghasilkan folder aplikasi portabel di `release/win-unpacked/Cleandows.exe` (`target: dir`) tanpa *code signing* sertifikat digital maupun installer NSIS bawaan.
 
 ---

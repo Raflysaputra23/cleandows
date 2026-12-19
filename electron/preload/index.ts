@@ -17,6 +17,10 @@ const cleandowsApi: CleandowsApi = {
     ipcRenderer.invoke(CHANNEL_IPC.tutupAplikasi, pids, mode, namaAplikasi),
   daftarStartup: () => ipcRenderer.invoke(CHANNEL_IPC.daftarStartup),
   ubahStatusStartup: (opsi) => ipcRenderer.invoke(CHANNEL_IPC.ubahStatusStartup, opsi),
+  aiAmbilKonfig: () => ipcRenderer.invoke(CHANNEL_IPC.aiAmbilKonfig),
+  aiSimpanKonfig: (input) => ipcRenderer.invoke(CHANNEL_IPC.aiSimpanKonfig, input),
+  aiUjiKoneksi: () => ipcRenderer.invoke(CHANNEL_IPC.aiUjiKoneksi),
+  aiKirimPesan: (opsi) => ipcRenderer.invoke(CHANNEL_IPC.aiKirimPesan, opsi),
   onProgressScan: (callback) => {
     const listener = (_event: IpcRendererEvent, progress: ProgressScan) => {
       callback(progress);

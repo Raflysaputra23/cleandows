@@ -1,12 +1,18 @@
 import type {
   GrupProsesRam,
   HasilDetektifStorage,
+  HasilPesanAi,
   HasilRelaunchAdmin,
   HasilTutupAplikasi,
+  HasilUjiKoneksiAi,
   InfoDrive,
   InfoRam,
+  InputSimpanKonfigAi,
   ItemStartup,
   KategoriSampahId,
+  KonfigAiPublik,
+  NodeStorage,
+  PesanRiwayatAi,
   ProgressScan,
   RingkasanBersihSampah,
   RingkasanScanSampah,
@@ -83,6 +89,17 @@ export interface IpcServices {
     aktif: boolean;
     isAdmin: boolean;
   }) => Promise<{ berhasil: boolean; alasan?: string }>;
+  aiAmbilKonfig: () => Promise<KonfigAiPublik>;
+  aiSimpanKonfig: (input: InputSimpanKonfigAi) => Promise<KonfigAiPublik>;
+  aiUjiKoneksi: () => Promise<HasilUjiKoneksiAi>;
+  aiKirimPesan: (opsi: {
+    pesan: string;
+    riwayat: PesanRiwayatAi[];
+    isAdmin: boolean;
+    signal?: AbortSignal;
+    onProgress?: (p: ProgressScan) => void;
+    ambilCachePohonDrive: (driveRoot: string) => NodeStorage | undefined;
+  }) => Promise<HasilPesanAi>;
 }
 
 const MAP_KATEGORI_VALID: Record<KategoriSampahId, true> = {
@@ -280,9 +297,89 @@ function validasiPayloadStartup(raw: unknown): {
   };
 }
 
+function validasiInputSimpanKonfigAi(raw: unknown): InputSimpanKonfigAi {
+  if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) {
+    throw new Error('Payload konfigurasi AI tidak valid.');
+  }
+  const data = raw as Record<string, unknown>;
+  if (data.provider !== 'gemini' && data.provider !== 'openai-compatible') {
+    throw new Error('Provider AI tidak valid.');
+  }
+  if (typeof data.model !== 'string' || data.model.trim().length === 0) {
+    throw new Error('Nama model AI tidak boleh kosong.');
+  }
+  if (data.baseUrl !== undefined && typeof data.baseUrl !== 'string') {
+    throw new Error('Base URL API tidak valid.');
+  }
+  if (data.apiKey !== undefined && typeof data.apiKey !== 'string') {
+    throw new Error('API key tidak valid.');
+  }
+  if (data.hapusApiKey !== undefined && typeof data.hapusApiKey !== 'boolean') {
+    throw new Error('Opsi hapus API key harus berupa boolean.');
+  }
+
+  return {
+    provider: data.provider,
+    model: data.model,
+    ...(data.baseUrl !== undefined ? { baseUrl: data.baseUrl } : {}),
+    ...(data.apiKey !== undefined ? { apiKey: data.apiKey } : {}),
+    ...(data.hapusApiKey !== undefined ? { hapusApiKey: data.hapusApiKey } : {}),
+  };
+}
+
+function validasiPayloadPesanAi(raw: unknown): {
+  pesan: string;
+  riwayat: PesanRiwayatAi[];
+} {
+  if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) {
+    throw new Error('Payload pesan AI tidak valid.');
+  }
+  const data = raw as Record<string, unknown>;
+  if (typeof data.pesan !== 'string' || data.pesan.includes('\0')) {
+    throw new Error('Pesan AI tidak valid.');
+  }
+  const pesanBersih = data.pesan.trim();
+  if (!pesanBersih || pesanBersih.length > 4000) {
+    throw new Error('Pesan AI harus berisi 1 hingga 4000 karakter.');
+  }
+
+  const riwayatRaw = data.riwayat === undefined ? [] : data.riwayat;
+  if (!Array.isArray(riwayatRaw) || riwayatRaw.length > 20) {
+    throw new Error('Riwayat percakapan AI tidak valid.');
+  }
+
+  const riwayat: PesanRiwayatAi[] = [];
+  for (let i = 0; i < riwayatRaw.length; i += 1) {
+    if (!(i in riwayatRaw)) {
+      throw new Error('Riwayat percakapan AI tidak boleh sparse array.');
+    }
+    const entri = riwayatRaw[i];
+    if (typeof entri !== 'object' || entri === null || Array.isArray(entri)) {
+      throw new Error('Item riwayat percakapan AI tidak valid.');
+    }
+    const rec = entri as Record<string, unknown>;
+    if (rec.peran !== 'user' && rec.peran !== 'asisten') {
+      throw new Error('Peran riwayat AI tidak valid.');
+    }
+    if (typeof rec.teks !== 'string' || rec.teks.includes('\0')) {
+      throw new Error('Teks riwayat AI tidak valid.');
+    }
+    const teksBersih = rec.teks.trim();
+    if (teksBersih) {
+      riwayat.push({
+        peran: rec.peran,
+        teks: teksBersih.slice(0, 6000),
+      });
+    }
+  }
+
+  return { pesan: pesanBersih, riwayat };
+}
+
 export function daftarHandlerIpc(ipcMain: IpcMainLike, deps: IpcServices): void {
   const controllerPerScope = new Map<ScopeOperasi, AbortController>();
   const promisePerScope = new Map<ScopeOperasi, Promise<unknown>>();
+  const cachePohonDrive = new Map<string, NodeStorage>();
   let cacheStatusAdmin: StatusModeAdmin | null = null;
   let janjiModeAdminAktif: Promise<HasilRelaunchAdmin> | null = null;
 
@@ -391,7 +488,7 @@ export function daftarHandlerIpc(ipcMain: IpcMainLike, deps: IpcServices): void 
       }
       return;
     }
-    if (rawScope !== 'cleaner' && rawScope !== 'detektif') {
+    if (rawScope !== 'cleaner' && rawScope !== 'detektif' && rawScope !== 'ai') {
       throw new Error('Scope pembatalan operasi tidak valid.');
     }
     controllerPerScope.get(rawScope)?.abort();
@@ -450,7 +547,7 @@ export function daftarHandlerIpc(ipcMain: IpcMainLike, deps: IpcServices): void 
             }
           };
 
-          return await pindaiMultiDriveStorage({
+          const hasil = await pindaiMultiDriveStorage({
             driveRoots,
             daftarDrive,
             signal: controller.signal,
@@ -458,6 +555,20 @@ export function daftarHandlerIpc(ipcMain: IpcMainLike, deps: IpcServices): void 
             pindaiPohon: deps.pindaiPohonStorage,
             pindaiBiangKerok: deps.pindaiBiangKerokUmum,
           });
+
+          if (!hasil.dibatalkan) {
+            if (driveRoots.length === 1) {
+              cachePohonDrive.set(driveRoots[0].toLowerCase(), hasil.pohonRoot);
+            } else {
+              for (const anak of hasil.pohonRoot.anak ?? []) {
+                if (/^[a-zA-Z]:\\$/.test(anak.path)) {
+                  cachePohonDrive.set(anak.path.toLowerCase(), anak);
+                }
+              }
+            }
+          }
+
+          return hasil;
         } catch (err) {
           controller.abort();
           throw err;
@@ -515,6 +626,44 @@ export function daftarHandlerIpc(ipcMain: IpcMainLike, deps: IpcServices): void 
       return deps.ubahStatusStartup({
         ...payload,
         isAdmin: statusAdmin.isAdmin,
+      });
+    },
+  );
+
+  ipcMain.handle(CHANNEL_IPC.aiAmbilKonfig, async (): Promise<KonfigAiPublik> => {
+    return deps.aiAmbilKonfig();
+  });
+
+  ipcMain.handle(
+    CHANNEL_IPC.aiSimpanKonfig,
+    async (_event, rawInput): Promise<KonfigAiPublik> => {
+      const input = validasiInputSimpanKonfigAi(rawInput);
+      return deps.aiSimpanKonfig(input);
+    },
+  );
+
+  ipcMain.handle(CHANNEL_IPC.aiUjiKoneksi, async (): Promise<HasilUjiKoneksiAi> => {
+    return deps.aiUjiKoneksi();
+  });
+
+  ipcMain.handle(
+    CHANNEL_IPC.aiKirimPesan,
+    async (event, rawPayload): Promise<HasilPesanAi> => {
+      const payload = validasiPayloadPesanAi(rawPayload);
+      return jalankanDenganAbort('ai', async (controller) => {
+        const statusAdmin = await ambilStatusAdmin();
+        return deps.aiKirimPesan({
+          pesan: payload.pesan,
+          riwayat: payload.riwayat,
+          isAdmin: statusAdmin.isAdmin,
+          signal: controller.signal,
+          onProgress: (progress) => {
+            if (!controller.signal.aborted) {
+              kirimProgress(event, CHANNEL_IPC.progressScan, { ...progress, scope: 'ai' });
+            }
+          },
+          ambilCachePohonDrive: (driveRoot) => cachePohonDrive.get(driveRoot.trim().toLowerCase()),
+        });
       });
     },
   );

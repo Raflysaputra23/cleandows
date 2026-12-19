@@ -12,6 +12,10 @@ export const CHANNEL_IPC = {
   tutupAplikasi: 'ram:tutupAplikasi',
   daftarStartup: 'startup:daftar',
   ubahStatusStartup: 'startup:ubahStatus',
+  aiAmbilKonfig: 'ai:ambilKonfig',
+  aiSimpanKonfig: 'ai:simpanKonfig',
+  aiUjiKoneksi: 'ai:ujiKoneksi',
+  aiKirimPesan: 'ai:kirimPesan',
   progressScan: 'event:progressScan',
   progressBersih: 'event:progressBersih',
 } as const;

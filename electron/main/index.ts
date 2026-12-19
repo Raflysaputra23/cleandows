@@ -8,6 +8,12 @@ import {
   pindaiBiangKerokUmum,
   pindaiPohonStorage,
 } from './detektifStorage';
+import { kirimPesanAsistenAi, ujiKoneksiAi } from './asistenAi';
+import {
+  ambilKonfigAiInternal,
+  ambilKonfigAiPublik,
+  simpanKonfigAi,
+} from './konfigAi';
 import { cekStatusAdmin, mintaModeAdmin } from './modeAdmin';
 import {
   ambilSnapshotRam,
@@ -180,6 +186,28 @@ if (!dapatLock) {
         tutupAplikasiAman: (opsi) => tutupAplikasiAman(opsi),
         daftarAplikasiStartup: (opsi) => daftarAplikasiStartup(opsi),
         ubahStatusStartup: (opsi) => ubahStatusStartup(opsi),
+        aiAmbilKonfig: () => ambilKonfigAiPublik(),
+        aiSimpanKonfig: (input) => simpanKonfigAi(input),
+        aiUjiKoneksi: () => ujiKoneksiAi(),
+        aiKirimPesan: (opsi) =>
+          kirimPesanAsistenAi(
+            {
+              pesan: opsi.pesan,
+              riwayat: opsi.riwayat,
+              signal: opsi.signal,
+              onProgress: opsi.onProgress,
+            },
+            {
+              ambilKonfigInternal: () => ambilKonfigAiInternal(),
+              isAdmin: opsi.isAdmin,
+              pindaiSemuaSampah: (opsiScan) => pindaiSemuaSampah(opsiScan),
+              daftarDriveLokal: () => daftarDriveLokal(),
+              pindaiBiangKerokUmum: (opsiBiang) => pindaiBiangKerokUmum(opsiBiang),
+              ambilCachePohonDrive: opsi.ambilCachePohonDrive,
+              ambilSnapshotRam: () => ambilSnapshotRam({ selfPids: ambilSelfPids() }),
+              daftarAplikasiStartup: (opsiStartup) => daftarAplikasiStartup(opsiStartup),
+            },
+          ),
       });
 
       jendelaUtama = buatJendelaUtama(devServerUrl);

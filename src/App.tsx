@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import {
   Activity,
+  Bot,
   FolderSearch,
   HardDrive,
   Info,
@@ -16,9 +17,10 @@ import { formatByte, hitungPersentase } from '@shared/formatUkuran';
 import type { StatusAwalAplikasi } from '@shared/types';
 import { HalamanCleaner } from '@/pages/HalamanCleaner';
 import { HalamanDetektifStorage } from '@/pages/HalamanDetektifStorage';
+import { HalamanPembersihPintar } from '@/pages/HalamanPembersihPintar';
 import { HalamanRamStartup } from '@/pages/HalamanRamStartup';
 
-type TabAplikasi = 'cleaner' | 'detektif' | 'ram-startup';
+type TabAplikasi = 'cleaner' | 'detektif' | 'ram-startup' | 'ai';
 type TemaAplikasi = 'gelap' | 'terang';
 
 const KUNCI_TEMA_STORAGE = 'cleandows:tema';
@@ -242,6 +244,19 @@ export default function App() {
               <Activity className="h-4 w-4 shrink-0" aria-hidden="true" />
               RAM & Startup
             </button>
+
+            <button
+              type="button"
+              onClick={() => setTabAktif('ai')}
+              className={`flex w-full cursor-pointer items-center gap-3 rounded-xl px-3.5 py-2.5 text-left text-sm font-medium transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-aksen-biru ${
+                tabAktif === 'ai'
+                  ? 'bg-aksen-biru text-white shadow-xs'
+                  : 'text-sekunder hover:bg-permukaan-2 hover:text-utama'
+              }`}
+            >
+              <Bot className="h-4 w-4 shrink-0" aria-hidden="true" />
+              Pembersih Pintar
+            </button>
           </nav>
 
           <div className="border-t border-garis pt-3">
@@ -299,6 +314,15 @@ export default function App() {
               isAdmin={isAdmin}
               aktif={tabAktif === 'ram-startup'}
               onMintaModeAdmin={() => void tanganiMintaModeAdmin()}
+            />
+          </div>
+
+          <div className={tabAktif === 'ai' ? 'h-full' : 'hidden'}>
+            <HalamanPembersihPintar
+              isAdmin={isAdmin}
+              aktif={tabAktif === 'ai'}
+              onMintaModeAdmin={() => void tanganiMintaModeAdmin()}
+              onSelesaiAksi={() => void muatStatusAwal()}
             />
           </div>
         </main>

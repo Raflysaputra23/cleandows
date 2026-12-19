@@ -4,6 +4,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { CHANNEL_IPC as CHANNEL_IPC_SHARED } from '../shared/channelIpc';
 import type {
   HasilDetektifStorage,
+  HasilPesanAi,
   HasilRelaunchAdmin,
   InfoDrive,
   KategoriSampahId,
@@ -99,6 +100,20 @@ function buatHarnessIpc(override?: Partial<IpcServices>) {
     })),
     daftarAplikasiStartup: vi.fn(async () => []),
     ubahStatusStartup: vi.fn(async () => ({ berhasil: true })),
+    aiAmbilKonfig: vi.fn(async () => ({
+      provider: 'gemini' as const,
+      model: 'gemini-2.5-flash',
+      baseUrl: 'https://generativelanguage.googleapis.com',
+      sudahAdaApiKey: false,
+    })),
+    aiSimpanKonfig: vi.fn(async (input) => ({
+      provider: input.provider,
+      model: input.model,
+      baseUrl: input.baseUrl ?? 'https://generativelanguage.googleapis.com',
+      sudahAdaApiKey: Boolean(input.apiKey),
+    })),
+    aiUjiKoneksi: vi.fn(async () => ({ berhasil: true, pesan: 'OK' })),
+    aiKirimPesan: vi.fn(async () => ({ berhasil: true, teksJawaban: 'Siap membantu.' })),
     ...override,
   };
 
@@ -124,9 +139,9 @@ function buatHarnessIpc(override?: Partial<IpcServices>) {
 }
 
 describe('registerIpc', () => {
-  it('mendaftarkan seluruh 13 channel allowlist dan mengembalikan status awal', async () => {
+  it('mendaftarkan seluruh 17 channel allowlist dan mengembalikan status awal', async () => {
     const { handlers, invoke } = buatHarnessIpc();
-    expect(handlers.size).toBe(13);
+    expect(handlers.size).toBe(17);
 
     const status = await invoke(CHANNEL_IPC.ambilStatusAwal);
     expect(status).toEqual({
@@ -782,5 +797,63 @@ describe('registerIpc', () => {
     );
     expect(sumberPreload).not.toMatch(/from\s+['"][^'"]*\/main\//);
     expect(sumberPreload).not.toMatch(/['"]node:/);
+  });
+
+  it('ai:simpanKonfig dan ai:kirimPesan memvalidasi payload, meneruskan cache pohon, mengirim progress scope ai, dan mendukung pembatalan', async () => {
+    const { deps, send, invoke } = buatHarnessIpc({
+      aiKirimPesan: vi.fn(async (opsi) => {
+        opsi.onProgress?.({
+          tahap: 'ai-tool',
+          labelAktif: 'Memindai sampah...',
+        });
+        expect(opsi.ambilCachePohonDrive('C:\\')?.ukuranByte).toBe(0);
+        return {
+          berhasil: true,
+          teksJawaban: 'Selesai',
+        };
+      }),
+    });
+
+    await invoke(CHANNEL_IPC.scanDetektifStorage, 'C:\\');
+    await expect(invoke(CHANNEL_IPC.aiSimpanKonfig, { provider: 'lain', model: 'x' })).rejects.toThrow();
+    await expect(invoke(CHANNEL_IPC.aiKirimPesan, { pesan: '   ', riwayat: [] })).rejects.toThrow();
+    await expect(
+      invoke(CHANNEL_IPC.aiKirimPesan, {
+        pesan: 'Halo',
+        riwayat: [{ peran: 'hacker', teks: 'abc' }],
+      }),
+    ).rejects.toThrow();
+
+    const hasil = await invoke(CHANNEL_IPC.aiKirimPesan, {
+      pesan: 'Cari sampah aman',
+      riwayat: [{ peran: 'user', teks: 'Sebelumnya' }],
+    });
+    expect(hasil).toEqual({ berhasil: true, teksJawaban: 'Selesai' });
+    expect(deps.aiKirimPesan).toHaveBeenCalledTimes(1);
+    expect(send).toHaveBeenCalledWith(CHANNEL_IPC.progressScan, {
+      scope: 'ai',
+      tahap: 'ai-tool',
+      labelAktif: 'Memindai sampah...',
+    });
+
+    let signalAi: AbortSignal | undefined;
+    let selesaikanAi: (() => void) | undefined;
+    const harnessBatal = buatHarnessIpc({
+      aiKirimPesan: vi.fn(
+        (opsi) =>
+          new Promise<HasilPesanAi>((resolve) => {
+            signalAi = opsi.signal;
+            selesaikanAi = () =>
+              resolve({ berhasil: false, kodeError: 'dibatalkan', teksJawaban: 'Batal' });
+          }),
+      ),
+    });
+
+    const janji = harnessBatal.invoke(CHANNEL_IPC.aiKirimPesan, { pesan: 'Analisis', riwayat: [] });
+    await vi.waitFor(() => expect(signalAi).toBeDefined());
+    await harnessBatal.invoke(CHANNEL_IPC.batalkanOperasi, 'ai');
+    expect(signalAi?.aborted).toBe(true);
+    selesaikanAi?.();
+    await expect(janji).resolves.toMatchObject({ kodeError: 'dibatalkan' });
   });
 });

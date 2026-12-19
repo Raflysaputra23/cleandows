@@ -190,7 +190,94 @@ export interface ItemStartup {
   bisaDiubah: boolean;
 }
 
-export type ScopeOperasi = 'cleaner' | 'detektif';
+export type ScopeOperasi = 'cleaner' | 'detektif' | 'ai';
+
+export type ProviderAi = 'gemini' | 'openai-compatible';
+
+export interface KonfigAiPublik {
+  provider: ProviderAi;
+  model: string;
+  baseUrl: string;
+  sudahAdaApiKey: boolean;
+  petunjukApiKey?: string;
+}
+
+export interface InputSimpanKonfigAi {
+  provider: ProviderAi;
+  model: string;
+  baseUrl?: string;
+  apiKey?: string;
+  hapusApiKey?: boolean;
+}
+
+export interface PesanRiwayatAi {
+  peran: 'user' | 'asisten';
+  teks: string;
+}
+
+export interface ItemRekomendasiCleanerAi {
+  kategoriId: KategoriSampahId;
+  nama: string;
+  grup: GrupKategoriSampah;
+  totalByte: number;
+  jumlahFile: number;
+  perluAdmin: boolean;
+  terkunci: boolean;
+  bisaDipilih: boolean;
+  tercentangAwal: boolean;
+  status: 'rekomendasi' | 'opsional' | 'jangan-hapus';
+  alasan: string;
+  konsekuensi?: string;
+  catatan?: string;
+}
+
+export interface ItemRekomendasiRecycleBinAi {
+  nama: string;
+  path: string;
+  ukuranByte: number;
+  status: 'rekomendasi' | 'jangan-hapus';
+  bolehPindahRecycleBin: boolean;
+  alasan: string;
+}
+
+export interface ItemFolderUsulanAi {
+  namaFolder: string;
+  tujuan: string;
+  contohIsi: string[];
+}
+
+export interface SaranStrukturFolderAi {
+  pathSumber: string;
+  ringkasanMasalah: string;
+  strukturUsulan: ItemFolderUsulanAi[];
+  catatanKeamanan: string;
+}
+
+export type KodeErrorAi =
+  | 'offline'
+  | 'belum-konfig'
+  | 'auth'
+  | 'rate-limit'
+  | 'model-invalid'
+  | 'dibatalkan'
+  | 'gagal';
+
+export interface HasilPesanAi {
+  berhasil: boolean;
+  teksJawaban: string;
+  kodeError?: KodeErrorAi;
+  rekomendasiCleaner?: ItemRekomendasiCleanerAi[];
+  rekomendasiRecycleBin?: ItemRekomendasiRecycleBinAi[];
+  saranStrukturFolder?: SaranStrukturFolderAi;
+  dipakaiFallback?: boolean;
+  toolDipanggil?: string[];
+}
+
+export interface HasilUjiKoneksiAi {
+  berhasil: boolean;
+  pesan: string;
+  kodeError?: KodeErrorAi;
+}
 
 export interface CleandowsApi {
   ambilStatusAwal(): Promise<StatusAwalAplikasi>;
@@ -215,6 +302,10 @@ export interface CleandowsApi {
     namaNilai: string;
     aktif: boolean;
   }): Promise<{ berhasil: boolean; alasan?: string }>;
+  aiAmbilKonfig(): Promise<KonfigAiPublik>;
+  aiSimpanKonfig(input: InputSimpanKonfigAi): Promise<KonfigAiPublik>;
+  aiUjiKoneksi(): Promise<HasilUjiKoneksiAi>;
+  aiKirimPesan(opsi: { pesan: string; riwayat: PesanRiwayatAi[] }): Promise<HasilPesanAi>;
   onProgressScan(callback: (progress: ProgressScan) => void): () => void;
   onProgressBersih(callback: (progress: ProgressScan) => void): () => void;
 }

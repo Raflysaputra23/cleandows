@@ -1,0 +1,2108 @@
+import fs from 'node:fs';
+import path from 'node:path';
+import type {
+  GrupProsesRam,
+  HasilDetektifStorage,
+  HasilPesanAi,
+  HasilScanKategori,
+  HasilUjiKoneksiAi,
+  InfoDrive,
+  InfoRam,
+  ItemFolderUsulanAi,
+  ItemRekomendasiCleanerAi,
+  ItemRekomendasiRecycleBinAi,
+  ItemStartup,
+  KategoriSampahId,
+  KodeErrorAi,
+  NodeStorage,
+  PesanRiwayatAi,
+  ProgressScan,
+  RingkasanScanSampah,
+  SaranStrukturFolderAi,
+} from '../../shared/types';
+import { formatByte } from '../../shared/formatUkuran';
+import {
+  ambilKonfigAiInternal,
+  BASE_URL_GEMINI,
+  sanitasiPesanErrorAi,
+  type KonfigAiInternal,
+} from './konfigAi';
+import {
+  ambilEnvPathsWindows,
+  apakahAdaIndukTautan,
+  apakahTautanAtauReparse,
+  bolehPindahKeRecycleBin,
+  normalisasiPathWindows,
+  type EnvPaths,
+} from './penjagaKeamananPath';
+
+const TIMEOUT_REQUEST_DEFAULT_MS = 45_000;
+const TIMEOUT_BIANG_KEROK_DEFAULT_MS = 8_000;
+const MAKS_PUTARAN_TOOL = 4;
+const MAKS_PANGGILAN_TOOL = 6;
+const MAKS_RIWAYAT_PESAN = 12;
+const MAKS_ENTRI_PER_FOLDER = 80;
+const MAKS_ENTRI_TOTAL_INSPEKSI = 150;
+const BATAS_KANDIDAT_BESAR_BYTE = 50 * 1024 * 1024;
+const POLA_DRIVE_ROOT_LOKAL = /^[a-zA-Z]:[\\/]?$/;
+const POLA_PATH_ABSOLUT_LOKAL = /^[a-zA-Z]:[\\/]/;
+const POLA_SEGMEN_TRAVERSAL = /(?:^|[\\/])\.\.(?:[\\/]|$)/;
+const POLA_KARAKTER_KONTROL = /[\u0000-\u001f]/;
+
+const SEGMEN_SENSITIF_AI = new Set([
+  '.ssh',
+  '.aws',
+  '.gnupg',
+  '.gpg',
+  '.kube',
+  '.docker',
+  '.git',
+  '.svn',
+  '.hg',
+  '.azure',
+  '.gcloud',
+  '.config',
+]);
+
+const EKSTENSI_SENSITIF_AI = new Set([
+  '.key',
+  '.pem',
+  '.pfx',
+  '.p12',
+  '.kdbx',
+  '.ppk',
+  '.jks',
+  '.keystore',
+  '.crt',
+  '.cer',
+  '.der',
+]);
+
+const EKSTENSI_KANDIDAT_NON_DOKUMEN = new Set([
+  '.exe',
+  '.msi',
+  '.msix',
+  '.iso',
+  '.img',
+  '.zip',
+  '.rar',
+  '.7z',
+  '.cab',
+  '.log',
+  '.tmp',
+  '.bak',
+  '.dmp',
+]);
+
+const PROMPT_SISTEM_CLEANDOWS = [
+  'Anda adalah Asisten Pembersih Pintar resmi di dalam aplikasi desktop Windows bernama Cleandows.',
+  'Tugas Anda HANYA membantu pengguna seputar Cleandows:',
+  '1. Menganalisis sampah sistem & developer cache aman yang boleh dihapus vs tidak boleh dihapus.',
+  '2. Menganalisis kapasitas drive, folder AppData besar, dan file installer/arsip besar.',
+  '3. Memberikan saran struktur folder yang rapi (sifatnya baca-saja; Anda tidak pernah memindahkan file).',
+  '4. Menganalisis penggunaan RAM dan program Startup beserta cara penggunaan fitur Cleaner, Detektif Storage, RAM & Startup, dan Mode Admin di Cleandows.',
+  '',
+  'Aturan ketat:',
+  '- Jawab selalu dalam bahasa Indonesia yang ringkas, jelas, dan sopan.',
+  '- TOLAK dengan sopan pertanyaan yang berada di luar topik Cleandows / pembersihan & penataan komputer Windows (misalnya resep masakan, politik, koding proyek pribadi, PR sekolah, dll.).',
+  '- JANGAN pernah menebak nama kategori, ukuran file, atau path file yang tidak muncul di output alat (tool). Selalu panggil tool baca-saja yang relevan sebelum memberi rekomendasi.',
+  '- Saat memberikan rekomendasi Cleaner, Recycle Bin, atau saran struktur folder, panggil tool "sajikan_rekomendasi_cleandows" agar UI menampilkan kartu interaktif. Pengguna tetap yang meninjau & mengonfirmasi eksekusi.',
+  '- Jangan pernah menyarankan penghapusan file sistem inti Windows (hiberfil.sys, pagefile.sys, WinSxS), folder AppData secara langsung, dokumen pribadi, atau file kredensial.',
+].join('\n');
+
+export interface AsistenAiDeps {
+  ambilKonfigInternal?: () => Promise<KonfigAiInternal>;
+  fetchImpl?: typeof fetch;
+  envPaths?: EnvPaths;
+  isAdmin?: boolean;
+  pindaiSemuaSampah?: (opsi: {
+    isAdmin: boolean;
+    signal?: AbortSignal;
+    onProgress?: (p: ProgressScan) => void;
+  }) => Promise<RingkasanScanSampah>;
+  daftarDriveLokal?: () => Promise<InfoDrive[]>;
+  pindaiBiangKerokUmum?: (opsi: {
+    driveRoot: string;
+    pohonTerpindai?: NodeStorage;
+    signal?: AbortSignal;
+    onProgress?: (p: ProgressScan) => void;
+  }) => Promise<HasilDetektifStorage['biangKerok']>;
+  ambilCachePohonDrive?: (driveRoot: string) => NodeStorage | undefined;
+  ambilSnapshotRam?: () => Promise<{ infoRam: InfoRam; daftarGrup: GrupProsesRam[] }>;
+  daftarAplikasiStartup?: (opsi: { isAdmin: boolean }) => Promise<ItemStartup[]>;
+  timeoutRequestMs?: number;
+  timeoutBiangKerokMs?: number;
+}
+
+export interface KandidatFileTercatat {
+  fileId: string;
+  nama: string;
+  pathAsli: string;
+  pathSamaran: string;
+  ukuranByte: number;
+}
+
+export interface RingkasanFolderInspeksi {
+  pathSamaran: string;
+  subfolder: Array<{ nama: string; pathSamaran: string }>;
+  totalFileLangsung: number;
+  totalByteLangsung: number;
+  rekapEkstensi: Array<{ ekstensi: string; jumlah: number; totalByte: number }>;
+}
+
+export interface HasilInspeksiStrukturFolder {
+  targetPathSamaran: string;
+  folder: RingkasanFolderInspeksi[];
+  kandidatFileBesar: KandidatFileTercatat[];
+  terpotongBatas: boolean;
+}
+
+interface KonteksSesiAi {
+  envPaths: EnvPaths;
+  isAdmin: boolean;
+  hasilScanCleaner?: RingkasanScanSampah;
+  kandidatById: Map<string, KandidatFileTercatat>;
+  kandidatByPathNorm: Map<string, KandidatFileTercatat>;
+  urutanKandidat: number;
+  toolDipanggil: string[];
+  rekomendasiFinal?: {
+    teksJawaban?: string;
+    rekomendasiCleaner?: ItemRekomendasiCleanerAi[];
+    rekomendasiRecycleBin?: ItemRekomendasiRecycleBinAi[];
+    saranStrukturFolder?: SaranStrukturFolderAi;
+  };
+}
+
+interface RekomendasiMentahAi {
+  teksJawaban?: unknown;
+  rekomendasiCleaner?: unknown;
+  rekomendasiRecycleBin?: unknown;
+  saranStrukturFolder?: unknown;
+}
+
+export function samarkanPathUntukLlm(targetPath: string, envPaths: EnvPaths): string {
+  const bersih = targetPath.trim();
+  if (!bersih) {
+    return bersih;
+  }
+
+  const targetNorm = normalisasiPathWindows(bersih);
+  const profileNorm = normalisasiPathWindows(envPaths.userProfile);
+  if (!targetNorm || !profileNorm) {
+    return bersih;
+  }
+
+  if (targetNorm === profileNorm) {
+    return '<USER_PROFILE>';
+  }
+
+  const prefix = profileNorm.endsWith('\\') ? profileNorm : `${profileNorm}\\`;
+  if (targetNorm.startsWith(prefix)) {
+    const resolved = path.win32.resolve(bersih);
+    const sisa = resolved.slice(prefix.length);
+    return sisa ? `<USER_PROFILE>\\${sisa}` : '<USER_PROFILE>';
+  }
+
+  return bersih;
+}
+
+export function kembalikanPathDariLlm(targetPath: string, envPaths: EnvPaths): string {
+  const bersih = targetPath.trim();
+  if (!bersih) {
+    return bersih;
+  }
+
+  const bawah = bersih.toLowerCase();
+  const profileResolved = path.win32.resolve(envPaths.userProfile);
+  if (bawah === '<user_profile>') {
+    return profileResolved;
+  }
+  if (bawah.startsWith('<user_profile>\\') || bawah.startsWith('<user_profile>/')) {
+    const sisa = bersih.slice('<USER_PROFILE>'.length + 1);
+    return path.win32.join(profileResolved, sisa);
+  }
+  return bersih;
+}
+
+function apakahSegmenSensitif(targetNorm: string): boolean {
+  const segmenList = targetNorm.split('\\').filter(Boolean);
+  for (let i = 0; i < segmenList.length; i += 1) {
+    if (SEGMEN_SENSITIF_AI.has(segmenList[i])) {
+      return true;
+    }
+  }
+  const namaFile = path.win32.basename(targetNorm);
+  if (namaFile.startsWith('.')) {
+    return true;
+  }
+  const ekstensi = path.win32.extname(namaFile);
+  if (EKSTENSI_SENSITIF_AI.has(ekstensi)) {
+    return true;
+  }
+  return false;
+}
+
+function daftarIndukAppData(envPaths: EnvPaths): string[] {
+  const kandidat = [
+    path.win32.join(envPaths.userProfile, 'AppData'),
+    envPaths.localAppData,
+    envPaths.appData,
+    path.win32.join(envPaths.userProfile, 'AppData', 'LocalLow'),
+  ];
+  return Array.from(new Set(kandidat.map((item) => normalisasiPathWindows(item)).filter(Boolean)));
+}
+
+function apakahSamaAtauDalam(indukNorm: string, targetNorm: string): boolean {
+  if (!indukNorm || !targetNorm) {
+    return false;
+  }
+  if (targetNorm === indukNorm) {
+    return true;
+  }
+  const prefix = indukNorm.endsWith('\\') ? indukNorm : `${indukNorm}\\`;
+  return targetNorm.startsWith(prefix);
+}
+
+function apakahDiDalamAppData(targetNorm: string, envPaths: EnvPaths): boolean {
+  for (const induk of daftarIndukAppData(envPaths)) {
+    if (apakahSamaAtauDalam(induk, targetNorm)) {
+      return true;
+    }
+  }
+  return false;
+}
+
+function apakahFolderPribadiAtauOneDrive(dirPath: string, envPaths: EnvPaths): boolean {
+  const dirNorm = normalisasiPathWindows(dirPath);
+  if (!dirNorm) {
+    return true;
+  }
+
+  const folderPribadi = ['Documents', 'Desktop', 'Pictures', 'Videos', 'Music'].map((nama) =>
+    normalisasiPathWindows(path.win32.join(envPaths.userProfile, nama)),
+  );
+  for (const folder of folderPribadi) {
+    if (folder && apakahSamaAtauDalam(folder, dirNorm)) {
+      return true;
+    }
+  }
+
+  for (const od of envPaths.oneDriveDirs ?? []) {
+    const odNorm = normalisasiPathWindows(od);
+    if (odNorm && apakahSamaAtauDalam(odNorm, dirNorm)) {
+      return true;
+    }
+  }
+
+  return false;
+}
+
+function apakahUncAtauPerangkat(targetPath: string, normPath?: string): boolean {
+  const cek = (nilai: string) => nilai.trim().replace(/\//g, '\\').startsWith('\\\\');
+  return cek(targetPath) || (normPath ? cek(normPath) : false);
+}
+
+function apakahAreaTerlarangInspeksi(dirPath: string, envPaths: EnvPaths): boolean {
+  if (!dirPath || apakahUncAtauPerangkat(dirPath)) {
+    return true;
+  }
+
+  const dirNorm = normalisasiPathWindows(dirPath);
+  if (!dirNorm || apakahUncAtauPerangkat(dirPath, dirNorm)) {
+    return true;
+  }
+
+  if (apakahDiDalamAppData(dirNorm, envPaths) || apakahSegmenSensitif(dirNorm)) {
+    return true;
+  }
+
+  const namaBase = path.win32.basename(dirNorm);
+  if (namaBase === 'ntuser.dat' || namaBase === 'usrclass.dat' || namaBase.startsWith('ntuser.dat.')) {
+    return true;
+  }
+
+  const akarSystem = /^[a-z]:/i.exec(normalisasiPathWindows(envPaths.systemDrive))?.[0] ?? 'c:';
+  const cocokDriveTarget = /^([a-z]:\\)/.exec(dirNorm);
+  const akarTarget = cocokDriveTarget ? cocokDriveTarget[1] : 'c:\\';
+
+  const daftarSistem = [
+    'c:\\windows',
+    'c:\\program files',
+    'c:\\program files (x86)',
+    'c:\\programdata',
+    normalisasiPathWindows(envPaths.windowsDir),
+    normalisasiPathWindows(envPaths.programData),
+    normalisasiPathWindows(path.win32.join(`${akarSystem}\\`, 'Program Files')),
+    normalisasiPathWindows(path.win32.join(`${akarSystem}\\`, 'Program Files (x86)')),
+    normalisasiPathWindows(path.win32.join(`${akarSystem}\\`, '$Recycle.Bin')),
+    normalisasiPathWindows(path.win32.join(`${akarSystem}\\`, 'System Volume Information')),
+    normalisasiPathWindows(path.win32.join(akarTarget, 'Windows')),
+    normalisasiPathWindows(path.win32.join(akarTarget, 'Program Files')),
+    normalisasiPathWindows(path.win32.join(akarTarget, 'Program Files (x86)')),
+    normalisasiPathWindows(path.win32.join(akarTarget, 'ProgramData')),
+    normalisasiPathWindows(path.win32.join(akarTarget, '$Recycle.Bin')),
+    normalisasiPathWindows(path.win32.join(akarTarget, 'System Volume Information')),
+    normalisasiPathWindows(path.win32.join(akarTarget, 'Boot')),
+    normalisasiPathWindows(path.win32.join(akarTarget, 'Recovery')),
+    normalisasiPathWindows(path.win32.join(akarTarget, 'EFI')),
+  ].filter(Boolean);
+
+  for (const prefix of daftarSistem) {
+    if (apakahSamaAtauDalam(prefix, dirNorm)) {
+      return true;
+    }
+  }
+
+  return false;
+}
+
+export async function bolehDirekomendasikanAiRecycleBin(
+  targetPath: string,
+  envPaths: EnvPaths = ambilEnvPathsWindows(),
+): Promise<{ boleh: boolean; alasan?: string }> {
+  const hasilDasar = await bolehPindahKeRecycleBin(targetPath, envPaths);
+  if (!hasilDasar.boleh) {
+    return hasilDasar;
+  }
+
+  const targetNorm = normalisasiPathWindows(targetPath);
+  if (!targetNorm) {
+    return { boleh: false, alasan: 'Path target tidak valid.' };
+  }
+
+  if (apakahDiDalamAppData(targetNorm, envPaths)) {
+    return {
+      boleh: false,
+      alasan: 'File di dalam folder AppData aplikasi tidak diizinkan dihapus lewat rekomendasi AI.',
+    };
+  }
+
+  const profileNorm = normalisasiPathWindows(envPaths.userProfile);
+  const indukNorm = normalisasiPathWindows(path.win32.dirname(path.win32.resolve(targetPath.trim())));
+  if (profileNorm && indukNorm === profileNorm) {
+    return {
+      boleh: false,
+      alasan: 'File di direktori utama profil pengguna dilindungi dari penghapusan otomatis.',
+    };
+  }
+
+  if (apakahSegmenSensitif(targetNorm)) {
+    return {
+      boleh: false,
+      alasan: 'File konfigurasi tersembunyi, repositori, atau kredensial tidak boleh dihapus.',
+    };
+  }
+
+  return { boleh: true };
+}
+
+function validasiPathAbsolutLokal(raw: unknown): string {
+  if (typeof raw !== 'string' || POLA_KARAKTER_KONTROL.test(raw)) {
+    throw new Error('Path target harus berupa path absolut Windows lokal.');
+  }
+  let bersih = raw.trim();
+  if (POLA_DRIVE_ROOT_LOKAL.test(bersih)) {
+    bersih = `${bersih[0].toUpperCase()}:\\`;
+  }
+  if (
+    !bersih ||
+    bersih.replace(/\//g, '\\').startsWith('\\\\') ||
+    !POLA_PATH_ABSOLUT_LOKAL.test(bersih) ||
+    POLA_SEGMEN_TRAVERSAL.test(bersih) ||
+    bersih.indexOf(':', 2) !== -1
+  ) {
+    throw new Error('Path target harus berupa path absolut Windows lokal tanpa traversal.');
+  }
+  return path.win32.resolve(bersih);
+}
+
+export async function inspeksiStrukturFolderAman(opsi: {
+  targetPath: string;
+  kedalamanMaks?: number;
+  envPaths?: EnvPaths;
+  signal?: AbortSignal;
+}): Promise<HasilInspeksiStrukturFolder> {
+  const envPaths = opsi.envPaths ?? ambilEnvPathsWindows();
+  const pathDipulihkan = kembalikanPathDariLlm(opsi.targetPath, envPaths);
+  const targetSiap = validasiPathAbsolutLokal(pathDipulihkan);
+
+  if (apakahAreaTerlarangInspeksi(targetSiap, envPaths)) {
+    throw new Error('Folder sistem Windows, AppData, dan folder kredensial tidak dapat diinspeksi.');
+  }
+
+  if (
+    (await apakahTautanAtauReparse(targetSiap)) ||
+    (await apakahAdaIndukTautan(targetSiap))
+  ) {
+    throw new Error('Folder tautan (NTFS junction/symlink) dilewati demi keamanan.');
+  }
+
+  const statsTarget = await fs.promises.lstat(targetSiap);
+  if (!statsTarget.isDirectory()) {
+    throw new Error('Target inspeksi harus berupa folder.');
+  }
+
+  const kedalamanMaks = Math.min(2, Math.max(1, Math.floor(opsi.kedalamanMaks ?? 2)));
+  const antrean: Array<{ dirPath: string; kedalaman: number }> = [
+    { dirPath: targetSiap, kedalaman: 1 },
+  ];
+  const folderHasil: RingkasanFolderInspeksi[] = [];
+  const kandidatMentah: Array<{
+    nama: string;
+    pathAsli: string;
+    pathSamaran: string;
+    ukuranByte: number;
+  }> = [];
+  let totalEntri = 0;
+  let terpotongBatas = false;
+
+  while (antrean.length > 0) {
+    if (opsi.signal?.aborted) {
+      break;
+    }
+    if (totalEntri >= MAKS_ENTRI_TOTAL_INSPEKSI) {
+      terpotongBatas = true;
+      break;
+    }
+
+    const saatIni = antrean.shift()!;
+    let dir: fs.Dir;
+    try {
+      dir = await fs.promises.opendir(saatIni.dirPath);
+    } catch {
+      continue;
+    }
+
+    const daftarSubfolder: Array<{ nama: string; pathSamaran: string }> = [];
+    const petaEkstensi = new Map<string, { jumlah: number; totalByte: number }>();
+    let totalFileLangsung = 0;
+    let totalByteLangsung = 0;
+    let hitunganDiFolder = 0;
+    const adalahAreaPribadi = apakahFolderPribadiAtauOneDrive(saatIni.dirPath, envPaths);
+
+    try {
+      for await (const entri of dir) {
+        if (opsi.signal?.aborted) {
+          break;
+        }
+        if (hitunganDiFolder >= MAKS_ENTRI_PER_FOLDER || totalEntri >= MAKS_ENTRI_TOTAL_INSPEKSI) {
+          terpotongBatas = true;
+          break;
+        }
+
+        if (entri.isSymbolicLink()) {
+          continue;
+        }
+
+        const fullPath = path.win32.join(saatIni.dirPath, entri.name);
+        hitunganDiFolder += 1;
+        totalEntri += 1;
+
+        let stats: fs.Stats;
+        try {
+          stats = await fs.promises.lstat(fullPath);
+        } catch {
+          continue;
+        }
+
+        if (stats.isSymbolicLink()) {
+          continue;
+        }
+
+        if (stats.isDirectory()) {
+          if (apakahAreaTerlarangInspeksi(fullPath, envPaths)) {
+            continue;
+          }
+          if (await apakahTautanAtauReparse(fullPath)) {
+            continue;
+          }
+
+          daftarSubfolder.push({
+            nama: entri.name,
+            pathSamaran: samarkanPathUntukLlm(fullPath, envPaths),
+          });
+
+          if (saatIni.kedalaman < kedalamanMaks) {
+            antrean.push({ dirPath: fullPath, kedalaman: saatIni.kedalaman + 1 });
+          }
+          continue;
+        }
+
+        if (!stats.isFile()) {
+          continue;
+        }
+
+        totalFileLangsung += 1;
+        totalByteLangsung += stats.size;
+        const eks = path.win32.extname(entri.name).toLowerCase() || '(tanpa-ekstensi)';
+        const lama = petaEkstensi.get(eks) ?? { jumlah: 0, totalByte: 0 };
+        lama.jumlah += 1;
+        lama.totalByte += stats.size;
+        petaEkstensi.set(eks, lama);
+
+        // Hanya kumpulkan nama file non-dokumen berukuran besar di luar folder pribadi
+        if (
+          !adalahAreaPribadi &&
+          stats.size > BATAS_KANDIDAT_BESAR_BYTE &&
+          EKSTENSI_KANDIDAT_NON_DOKUMEN.has(eks)
+        ) {
+          const cekBoleh = await bolehDirekomendasikanAiRecycleBin(fullPath, envPaths);
+          if (cekBoleh.boleh) {
+            kandidatMentah.push({
+              nama: entri.name,
+              pathAsli: fullPath,
+              pathSamaran: samarkanPathUntukLlm(fullPath, envPaths),
+              ukuranByte: stats.size,
+            });
+          }
+        }
+      }
+    } catch {
+      // Abaikan entri yang tidak dapat dibaca selama inspeksi metadata
+    } finally {
+      await dir.close().catch(() => {});
+    }
+
+    const rekapEkstensi = Array.from(petaEkstensi.entries())
+      .map(([ekstensi, info]) => ({
+        ekstensi,
+        jumlah: info.jumlah,
+        totalByte: info.totalByte,
+      }))
+      .sort((a, b) => b.totalByte - a.totalByte)
+      .slice(0, 8);
+
+    folderHasil.push({
+      pathSamaran: samarkanPathUntukLlm(saatIni.dirPath, envPaths),
+      subfolder: daftarSubfolder.sort((a, b) => a.nama.localeCompare(b.nama)).slice(0, 30),
+      totalFileLangsung,
+      totalByteLangsung,
+      rekapEkstensi,
+    });
+  }
+
+  kandidatMentah.sort((a, b) => b.ukuranByte - a.ukuranByte);
+  const kandidatTerbatas = kandidatMentah.slice(0, 25).map((item, indeks) => ({
+    fileId: `INSPEKSI_${indeks + 1}`,
+    nama: item.nama,
+    pathAsli: item.pathAsli,
+    pathSamaran: item.pathSamaran,
+    ukuranByte: item.ukuranByte,
+  }));
+
+  return {
+    targetPathSamaran: samarkanPathUntukLlm(targetSiap, envPaths),
+    folder: folderHasil,
+    kandidatFileBesar: kandidatTerbatas,
+    terpotongBatas,
+  };
+}
+
+function daftarkanKandidatFile(
+  konteks: KonteksSesiAi,
+  nama: string,
+  pathAsli: string,
+  ukuranByte: number,
+): KandidatFileTercatat {
+  const norm = normalisasiPathWindows(pathAsli);
+  const sudahAda = konteks.kandidatByPathNorm.get(norm);
+  if (sudahAda) {
+    return sudahAda;
+  }
+
+  konteks.urutanKandidat += 1;
+  const item: KandidatFileTercatat = {
+    fileId: `FILE_${String(konteks.urutanKandidat).padStart(2, '0')}`,
+    nama,
+    pathAsli: path.win32.resolve(pathAsli),
+    pathSamaran: samarkanPathUntukLlm(pathAsli, konteks.envPaths),
+    ukuranByte,
+  };
+  konteks.kandidatById.set(item.fileId, item);
+  konteks.kandidatByPathNorm.set(norm, item);
+  return item;
+}
+
+function buatDeklarasiTools() {
+  return [
+    {
+      name: 'pindai_sampah_cleaner',
+      description:
+        'Memindai seluruh 18 kategori sampah Cleandows (area user, area sistem, dan dev cache) untuk mengetahui kategori, ukuran byte, jumlah file, dan status kunci admin.',
+      parameters: {
+        type: 'object',
+        properties: {},
+      },
+    },
+    {
+      name: 'daftar_drive_lokal',
+      description:
+        'Mengambil daftar drive lokal Windows yang tersedia beserta total kapasitas, terpakai, dan ruang bebasnya.',
+      parameters: {
+        type: 'object',
+        properties: {},
+      },
+    },
+    {
+      name: 'ringkasan_biang_kerok',
+      description:
+        'Menganalisis penumpuk kapasitas pada suatu drive root lokal (misalnya C:\\ atau D:\\): file memori sistem besar, Top 5 AppData, dan installer/arsip > 50 MB di Downloads.',
+      parameters: {
+        type: 'object',
+        properties: {
+          driveRoot: {
+            type: 'string',
+            description: 'Huruf drive root lokal Windows, misalnya "C:\\" atau "D:\\".',
+          },
+        },
+        required: ['driveRoot'],
+      },
+    },
+    {
+      name: 'inspeksi_struktur_folder',
+      description:
+        'Memeriksa metadata struktur subfolder dan rekap ekstensi ukuran file pada folder tertentu secara baca-saja (aman, tidak membaca isi file maupun dokumen pribadi).',
+      parameters: {
+        type: 'object',
+        properties: {
+          targetPath: {
+            type: 'string',
+            description: 'Path folder absolut Windows, misalnya "D:\\" atau "D:\\Kuliah".',
+          },
+          kedalamanMaks: {
+            type: 'number',
+            description: 'Kedalaman inspeksi antara 1 sampai 2 (bawaan 2).',
+          },
+        },
+        required: ['targetPath'],
+      },
+    },
+    {
+      name: 'ringkasan_ram_startup',
+      description:
+        'Mengambil penggunaan RAM saat ini beserta daftar aplikasi teratas pemakai RAM dan daftar program startup Windows.',
+      parameters: {
+        type: 'object',
+        properties: {},
+      },
+    },
+    {
+      name: 'sajikan_rekomendasi_cleandows',
+      description:
+        'Menyajikan kartu rekomendasi terstruktur ke antarmuka Cleandows (daftar Cleaner, daftar file ke Recycle Bin berdasarkan fileId dari output tool, dan saran struktur folder baca-saja).',
+      parameters: {
+        type: 'object',
+        properties: {
+          teksJawaban: {
+            type: 'string',
+            description: 'Ringkasan penjelasan singkat dalam bahasa Indonesia untuk pengguna.',
+          },
+          rekomendasiCleaner: {
+            type: 'array',
+            items: {
+              type: 'object',
+              properties: {
+                kategoriId: { type: 'string' },
+                status: { type: 'string', enum: ['rekomendasi', 'opsional', 'jangan-hapus'] },
+                alasan: { type: 'string' },
+              },
+              required: ['kategoriId', 'status', 'alasan'],
+            },
+          },
+          rekomendasiRecycleBin: {
+            type: 'array',
+            items: {
+              type: 'object',
+              properties: {
+                fileId: { type: 'string' },
+                path: { type: 'string' },
+                status: { type: 'string', enum: ['rekomendasi', 'jangan-hapus'] },
+                alasan: { type: 'string' },
+              },
+              required: ['status', 'alasan'],
+            },
+          },
+          saranStrukturFolder: {
+            type: 'object',
+            properties: {
+              pathSumber: { type: 'string' },
+              ringkasanMasalah: { type: 'string' },
+              strukturUsulan: {
+                type: 'array',
+                items: {
+                  type: 'object',
+                  properties: {
+                    namaFolder: { type: 'string' },
+                    tujuan: { type: 'string' },
+                    contohIsi: { type: 'array', items: { type: 'string' } },
+                  },
+                  required: ['namaFolder', 'tujuan'],
+                },
+              },
+            },
+            required: ['pathSumber', 'ringkasanMasalah', 'strukturUsulan'],
+          },
+        },
+      },
+    },
+  ];
+}
+
+export async function validasiDanPerkayaRekomendasi(
+  mentah: RekomendasiMentahAi,
+  konteks: KonteksSesiAi,
+): Promise<{
+  teksJawaban?: string;
+  rekomendasiCleaner?: ItemRekomendasiCleanerAi[];
+  rekomendasiRecycleBin?: ItemRekomendasiRecycleBinAi[];
+  saranStrukturFolder?: SaranStrukturFolderAi;
+}> {
+  const hasil: {
+    teksJawaban?: string;
+    rekomendasiCleaner?: ItemRekomendasiCleanerAi[];
+    rekomendasiRecycleBin?: ItemRekomendasiRecycleBinAi[];
+    saranStrukturFolder?: SaranStrukturFolderAi;
+  } = {};
+
+  if (typeof mentah.teksJawaban === 'string' && mentah.teksJawaban.trim()) {
+    hasil.teksJawaban = mentah.teksJawaban.trim();
+  }
+
+  if (Array.isArray(mentah.rekomendasiCleaner) && konteks.hasilScanCleaner) {
+    const petaAsli = new Map<KategoriSampahId, HasilScanKategori>(
+      konteks.hasilScanCleaner.kategori.map((kat) => [kat.id, kat]),
+    );
+    const sudahAdaId = new Set<KategoriSampahId>();
+    const daftarCleaner: ItemRekomendasiCleanerAi[] = [];
+
+    for (const item of mentah.rekomendasiCleaner) {
+      if (typeof item !== 'object' || item === null) {
+        continue;
+      }
+      const rec = item as Record<string, unknown>;
+      const id = typeof rec.kategoriId === 'string' ? (rec.kategoriId.trim() as KategoriSampahId) : undefined;
+      if (!id || sudahAdaId.has(id)) {
+        continue;
+      }
+      const asli = petaAsli.get(id);
+      if (!asli) {
+        continue;
+      }
+      sudahAdaId.add(id);
+
+      const statusMentah = rec.status;
+      let status: ItemRekomendasiCleanerAi['status'] =
+        statusMentah === 'rekomendasi' ||
+        statusMentah === 'opsional' ||
+        statusMentah === 'jangan-hapus'
+          ? statusMentah
+          : 'opsional';
+
+      const alasan =
+        typeof rec.alasan === 'string' && rec.alasan.trim()
+          ? rec.alasan.trim()
+          : asli.deskripsi;
+
+      if (asli.grup === 'dev-cache' && status === 'rekomendasi') {
+        status = 'opsional';
+      }
+
+      const adaIsi = asli.totalByte > 0 || asli.jumlahFile > 0;
+      const bisaDipilih = !asli.terkunci && adaIsi;
+      const tercentangAwal =
+        bisaDipilih && asli.grup !== 'dev-cache' && status === 'rekomendasi';
+
+      daftarCleaner.push({
+        kategoriId: asli.id,
+        nama: asli.nama,
+        grup: asli.grup,
+        totalByte: asli.totalByte,
+        jumlahFile: asli.jumlahFile,
+        perluAdmin: asli.perluAdmin,
+        terkunci: asli.terkunci,
+        bisaDipilih,
+        tercentangAwal,
+        status,
+        alasan,
+        ...(asli.konsekuensi ? { konsekuensi: asli.konsekuensi } : {}),
+        ...(asli.catatan ? { catatan: asli.catatan } : {}),
+      });
+    }
+
+    if (daftarCleaner.length > 0) {
+      hasil.rekomendasiCleaner = daftarCleaner;
+    }
+  }
+
+  if (Array.isArray(mentah.rekomendasiRecycleBin)) {
+    const sudahPath = new Set<string>();
+    const daftarRecycle: ItemRekomendasiRecycleBinAi[] = [];
+
+    for (const item of mentah.rekomendasiRecycleBin) {
+      if (typeof item !== 'object' || item === null) {
+        continue;
+      }
+      const rec = item as Record<string, unknown>;
+      const fileId = typeof rec.fileId === 'string' ? rec.fileId.trim() : '';
+      const pathMentah = typeof rec.path === 'string' ? rec.path.trim() : '';
+
+      let kandidat: KandidatFileTercatat | undefined;
+      if (fileId && konteks.kandidatById.has(fileId)) {
+        kandidat = konteks.kandidatById.get(fileId);
+      } else if (pathMentah) {
+        const pathPulih = kembalikanPathDariLlm(pathMentah, konteks.envPaths);
+        kandidat = konteks.kandidatByPathNorm.get(normalisasiPathWindows(pathPulih));
+      }
+
+      // Wajib berasal dari output tool nyata pada sesi berjalan (tool-output grounding)
+      if (!kandidat) {
+        continue;
+      }
+
+      const kunci = normalisasiPathWindows(kandidat.pathAsli);
+      if (sudahPath.has(kunci)) {
+        continue;
+      }
+      sudahPath.add(kunci);
+
+      let ukuranNyata = kandidat.ukuranByte;
+      let validFileNyata = false;
+      try {
+        const stats = await fs.promises.lstat(kandidat.pathAsli);
+        if (!stats.isSymbolicLink() && stats.isFile()) {
+          ukuranNyata = stats.size;
+          validFileNyata = true;
+        }
+      } catch {
+        validFileNyata = false;
+      }
+
+      const cekBoleh = validFileNyata
+        ? await bolehDirekomendasikanAiRecycleBin(kandidat.pathAsli, konteks.envPaths)
+        : { boleh: false, alasan: 'Berkas tidak ditemukan atau merupakan tautan simbolik.' };
+
+      const statusAi = rec.status === 'jangan-hapus' ? 'jangan-hapus' : 'rekomendasi';
+      const alasan =
+        typeof rec.alasan === 'string' && rec.alasan.trim()
+          ? rec.alasan.trim()
+          : 'Kandidat file besar non-sistem hasil analisis.';
+
+      if (!cekBoleh.boleh) {
+        daftarRecycle.push({
+          nama: kandidat.nama,
+          path: kandidat.pathAsli,
+          ukuranByte: ukuranNyata,
+          status: 'jangan-hapus',
+          bolehPindahRecycleBin: false,
+          alasan: cekBoleh.alasan
+            ? `${alasan} (Diblokir guard keamanan: ${cekBoleh.alasan})`
+            : alasan,
+        });
+      } else {
+        daftarRecycle.push({
+          nama: kandidat.nama,
+          path: kandidat.pathAsli,
+          ukuranByte: ukuranNyata,
+          status: statusAi,
+          bolehPindahRecycleBin: true,
+          alasan,
+        });
+      }
+    }
+
+    if (daftarRecycle.length > 0) {
+      hasil.rekomendasiRecycleBin = daftarRecycle;
+    }
+  }
+
+  if (
+    typeof mentah.saranStrukturFolder === 'object' &&
+    mentah.saranStrukturFolder !== null &&
+    !Array.isArray(mentah.saranStrukturFolder)
+  ) {
+    const rawStruktur = mentah.saranStrukturFolder as Record<string, unknown>;
+    const sumberMentah =
+      typeof rawStruktur.pathSumber === 'string' ? rawStruktur.pathSumber : '';
+    const ringkasanMasalah =
+      typeof rawStruktur.ringkasanMasalah === 'string' && rawStruktur.ringkasanMasalah.trim()
+        ? rawStruktur.ringkasanMasalah.trim()
+        : 'Penataan struktur folder agar lebih mudah dikelola.';
+    const rawUsulan = Array.isArray(rawStruktur.strukturUsulan) ? rawStruktur.strukturUsulan : [];
+
+    try {
+      const pathSumber = validasiPathAbsolutLokal(
+        kembalikanPathDariLlm(sumberMentah, konteks.envPaths),
+      );
+      const terlarang = apakahAreaTerlarangInspeksi(pathSumber, konteks.envPaths);
+      const statsSumber = !terlarang ? await fs.promises.lstat(pathSumber) : null;
+      if (statsSumber && !statsSumber.isSymbolicLink() && statsSumber.isDirectory()) {
+        const strukturUsulan: ItemFolderUsulanAi[] = [];
+        for (const folderItem of rawUsulan.slice(0, 12)) {
+          if (typeof folderItem !== 'object' || folderItem === null) {
+            continue;
+          }
+          const rec = folderItem as Record<string, unknown>;
+          const namaFolder =
+            typeof rec.namaFolder === 'string' ? rec.namaFolder.trim() : '';
+          const tujuan = typeof rec.tujuan === 'string' ? rec.tujuan.trim() : '';
+          if (!namaFolder || !tujuan) {
+            continue;
+          }
+          const contohIsi = Array.isArray(rec.contohIsi)
+            ? rec.contohIsi
+                .filter((x): x is string => typeof x === 'string' && x.trim().length > 0)
+                .map((x) => x.trim())
+                .slice(0, 5)
+            : [];
+          strukturUsulan.push({ namaFolder, tujuan, contohIsi });
+        }
+
+        if (strukturUsulan.length > 0) {
+          hasil.saranStrukturFolder = {
+            pathSumber,
+            ringkasanMasalah,
+            strukturUsulan,
+            catatanKeamanan:
+              'Saran bersifat baca-saja. Buat folder dan pindahkan berkas secara manual agar proyek aktif serta aplikasi tetap aman.',
+          };
+        }
+      }
+    } catch {
+      // Abaikan saran struktur dengan path sumber tidak sah
+    }
+  }
+
+  return hasil;
+}
+
+async function eksekusiToolLokal(
+  namaTool: string,
+  args: Record<string, unknown>,
+  konteks: KonteksSesiAi,
+  deps: AsistenAiDeps,
+  signal: AbortSignal,
+  onProgress?: (p: ProgressScan) => void,
+): Promise<unknown> {
+  if (!konteks.toolDipanggil.includes(namaTool)) {
+    konteks.toolDipanggil.push(namaTool);
+  }
+
+  if (namaTool === 'pindai_sampah_cleaner') {
+    onProgress?.({
+      scope: 'ai',
+      tahap: 'ai-tool',
+      labelAktif: 'AI sedang memindai sampah Cleaner...',
+    });
+    if (!deps.pindaiSemuaSampah) {
+      throw new Error('Layanan pemindai Cleaner tidak tersedia.');
+    }
+    const ringkasan = await deps.pindaiSemuaSampah({
+      isAdmin: konteks.isAdmin,
+      signal,
+    });
+    konteks.hasilScanCleaner = ringkasan;
+
+    return {
+      isAdmin: konteks.isAdmin,
+      browserAktif: ringkasan.browserAktif,
+      totalByteSiapBersih: ringkasan.totalByteSiapBersih,
+      kategori: ringkasan.kategori.map((kat) => ({
+        id: kat.id,
+        nama: kat.nama,
+        grup: kat.grup,
+        perluAdmin: kat.perluAdmin,
+        terkunci: kat.terkunci,
+        totalByte: kat.totalByte,
+        ukuranLabel: formatByte(kat.totalByte),
+        jumlahFile: kat.jumlahFile,
+        konsekuensi: kat.konsekuensi,
+        catatan: kat.catatan,
+      })),
+    };
+  }
+
+  if (namaTool === 'daftar_drive_lokal') {
+    onProgress?.({
+      scope: 'ai',
+      tahap: 'ai-tool',
+      labelAktif: 'AI sedang memeriksa kapasitas drive lokal...',
+    });
+    if (!deps.daftarDriveLokal) {
+      throw new Error('Layanan daftar drive lokal tidak tersedia.');
+    }
+    const daftar = await deps.daftarDriveLokal();
+    return daftar.map((d) => ({
+      huruf: d.huruf,
+      root: d.root,
+      label: d.label,
+      totalByte: d.totalByte,
+      terpakaiByte: d.terpakaiByte,
+      bebasByte: d.bebasByte,
+      totalLabel: formatByte(d.totalByte),
+      terpakaiLabel: formatByte(d.terpakaiByte),
+      bebasLabel: formatByte(d.bebasByte),
+    }));
+  }
+
+  if (namaTool === 'ringkasan_biang_kerok') {
+    const rawDrive = typeof args.driveRoot === 'string' ? args.driveRoot.trim() : 'C:\\';
+    if (!POLA_DRIVE_ROOT_LOKAL.test(rawDrive)) {
+      throw new Error('Parameter driveRoot harus berupa huruf drive lokal (misalnya C:\\).');
+    }
+    const driveSiap = `${rawDrive[0].toUpperCase()}:\\`;
+
+    onProgress?.({
+      scope: 'ai',
+      tahap: 'ai-tool',
+      labelAktif: `AI sedang menganalisis Biang Kerok di ${driveSiap}...`,
+    });
+
+    if (!deps.pindaiBiangKerokUmum) {
+      throw new Error('Layanan Detektif Storage tidak tersedia.');
+    }
+
+    const pohonCache = deps.ambilCachePohonDrive?.(driveSiap);
+    const timeoutMs = deps.timeoutBiangKerokMs ?? TIMEOUT_BIANG_KEROK_DEFAULT_MS;
+    const controllerBiang = new AbortController();
+    const tanganiAbortInduk = () => controllerBiang.abort();
+    if (signal.aborted) {
+      controllerBiang.abort();
+    } else {
+      signal.addEventListener('abort', tanganiAbortInduk, { once: true });
+    }
+
+    let timerBiang: ReturnType<typeof setTimeout> | null = null;
+    let biangKerok: HasilDetektifStorage['biangKerok'];
+    try {
+      biangKerok = await Promise.race([
+        deps.pindaiBiangKerokUmum({
+          driveRoot: driveSiap,
+          ...(pohonCache ? { pohonTerpindai: pohonCache } : {}),
+          signal: controllerBiang.signal,
+        }),
+        new Promise<never>((_resolve, reject) => {
+          timerBiang = setTimeout(() => {
+            controllerBiang.abort();
+            reject(
+              new Error(`Analisis Biang Kerok pada ${driveSiap} melebihi batas waktu singkat.`),
+            );
+          }, timeoutMs);
+        }),
+      ]);
+    } finally {
+      if (timerBiang !== null) {
+        clearTimeout(timerBiang);
+      }
+      signal.removeEventListener('abort', tanganiAbortInduk);
+    }
+
+    const installerTercatat = biangKerok.installerDownloads.slice(0, 20).map((item) => {
+      const tercatat = daftarkanKandidatFile(konteks, item.nama, item.path, item.ukuranByte);
+      return {
+        fileId: tercatat.fileId,
+        nama: item.nama,
+        pathSamaran: tercatat.pathSamaran,
+        ukuranByte: item.ukuranByte,
+        ukuranLabel: formatByte(item.ukuranByte),
+        ekstensi: item.ekstensi,
+        bolehPindahRecycleBin: item.bolehPindahRecycleBin,
+      };
+    });
+
+    return {
+      driveRoot: driveSiap,
+      pakaiCacheDetektif: Boolean(pohonCache),
+      fileSistem: biangKerok.fileSistem.map((f) => ({
+        nama: f.nama,
+        pathSamaran: samarkanPathUntukLlm(f.path, konteks.envPaths),
+        ukuranByte: f.ukuranByte,
+        ukuranLabel: formatByte(f.ukuranByte),
+        tersedia: f.tersedia,
+        aksesDitolak: f.aksesDitolak,
+      })),
+      topAppData: biangKerok.topAppData.map((a) => ({
+        nama: a.nama,
+        pathSamaran: samarkanPathUntukLlm(a.path, konteks.envPaths),
+        ukuranByte: a.ukuranByte,
+        ukuranLabel: formatByte(a.ukuranByte),
+        aksesDitolak: a.aksesDitolak,
+      })),
+      installerDownloads: installerTercatat,
+      appDataDiDriveLain: biangKerok.appDataDiDriveLain,
+      downloadsDiDriveLain: biangKerok.downloadsDiDriveLain,
+    };
+  }
+
+  if (namaTool === 'inspeksi_struktur_folder') {
+    const targetPath = typeof args.targetPath === 'string' ? args.targetPath : '';
+    const kedalamanMaks = typeof args.kedalamanMaks === 'number' ? args.kedalamanMaks : 2;
+    onProgress?.({
+      scope: 'ai',
+      tahap: 'ai-tool',
+      labelAktif: 'AI sedang membaca metadata struktur folder...',
+    });
+
+    const hasilInspeksi = await inspeksiStrukturFolderAman({
+      targetPath,
+      kedalamanMaks,
+      envPaths: konteks.envPaths,
+      signal,
+    });
+
+    const kandidatUntukLlm = hasilInspeksi.kandidatFileBesar.map((kandidat) => {
+      const tercatat = daftarkanKandidatFile(
+        konteks,
+        kandidat.nama,
+        kandidat.pathAsli,
+        kandidat.ukuranByte,
+      );
+      return {
+        fileId: tercatat.fileId,
+        nama: tercatat.nama,
+        pathSamaran: tercatat.pathSamaran,
+        ukuranByte: tercatat.ukuranByte,
+        ukuranLabel: formatByte(tercatat.ukuranByte),
+      };
+    });
+
+    return {
+      targetPathSamaran: hasilInspeksi.targetPathSamaran,
+      folder: hasilInspeksi.folder,
+      kandidatFileBesarNonDokumen: kandidatUntukLlm,
+      terpotongBatas: hasilInspeksi.terpotongBatas,
+    };
+  }
+
+  if (namaTool === 'ringkasan_ram_startup') {
+    onProgress?.({
+      scope: 'ai',
+      tahap: 'ai-tool',
+      labelAktif: 'AI sedang memeriksa snapshot RAM & aplikasi Startup...',
+    });
+    const [ram, startup] = await Promise.all([
+      deps.ambilSnapshotRam ? deps.ambilSnapshotRam() : Promise.resolve(null),
+      deps.daftarAplikasiStartup
+        ? deps.daftarAplikasiStartup({ isAdmin: konteks.isAdmin })
+        : Promise.resolve([]),
+    ]);
+
+    return {
+      infoRam: ram?.infoRam ?? null,
+      topAplikasiRam: (ram?.daftarGrup ?? []).slice(0, 15).map((g) => ({
+        namaAplikasi: g.namaAplikasi,
+        totalMemoryByte: g.totalMemoryByte,
+        totalMemoryLabel: formatByte(g.totalMemoryByte),
+        jumlahProses: g.jumlahProses,
+        adalahSistem: g.adalahSistem,
+        bolehTutup: g.bolehTutup,
+      })),
+      daftarStartup: startup.slice(0, 30).map((s) => ({
+        nama: s.nama,
+        labelSumber: s.labelSumber,
+        aktif: s.aktif,
+        perluAdmin: s.perluAdmin,
+        bisaDiubah: s.bisaDiubah,
+      })),
+    };
+  }
+
+  if (namaTool === 'sajikan_rekomendasi_cleandows') {
+    const tervalidasi = await validasiDanPerkayaRekomendasi(args, konteks);
+    konteks.rekomendasiFinal = {
+      ...konteks.rekomendasiFinal,
+      ...tervalidasi,
+    };
+    return {
+      tersimpan: true,
+      jumlahRekomendasiCleaner: konteks.rekomendasiFinal.rekomendasiCleaner?.length ?? 0,
+      jumlahRekomendasiRecycleBin: konteks.rekomendasiFinal.rekomendasiRecycleBin?.length ?? 0,
+      adaSaranStrukturFolder: Boolean(konteks.rekomendasiFinal.saranStrukturFolder),
+    };
+  }
+
+  throw new Error(`Tool "${namaTool}" tidak dikenal.`);
+}
+
+function klasifikasikanErrorFetch(err: unknown, signalUser?: AbortSignal): KodeErrorAi {
+  if (signalUser?.aborted) {
+    return 'dibatalkan';
+  }
+  if (err instanceof Error && err.name === 'AbortError') {
+    return 'offline';
+  }
+
+  const kode =
+    typeof err === 'object' && err !== null && 'code' in err
+      ? String((err as { code?: unknown }).code ?? '')
+      : '';
+  const teks = err instanceof Error ? err.message.toLowerCase() : String(err).toLowerCase();
+
+  if (
+    ['ENOTFOUND', 'EAI_AGAIN', 'ECONNREFUSED', 'ENETUNREACH', 'EHOSTUNREACH', 'ECONNRESET', 'ETIMEDOUT'].includes(
+      kode.toUpperCase(),
+    ) ||
+    teks.includes('fetch failed') ||
+    teks.includes('enotfound') ||
+    teks.includes('network') ||
+    teks.includes('timeout')
+  ) {
+    return 'offline';
+  }
+
+  return 'gagal';
+}
+
+function klasifikasikanHttpError(status: number, isiTeks: string): KodeErrorAi {
+  const bawah = isiTeks.toLowerCase();
+  if (status === 401 || status === 403 || bawah.includes('api key not valid')) {
+    return 'auth';
+  }
+  if (status === 429 || bawah.includes('rate limit') || bawah.includes('quota')) {
+    return 'rate-limit';
+  }
+  if (
+    status === 404 ||
+    (status === 400 && (bawah.includes('model') && (bawah.includes('not found') || bawah.includes('invalid'))))
+  ) {
+    return 'model-invalid';
+  }
+  return 'gagal';
+}
+
+function apakahErrorTidakDukungTools(status: number, isiTeks: string): boolean {
+  if (status !== 400 && status !== 404 && status !== 422) {
+    return false;
+  }
+  const bawah = isiTeks.toLowerCase();
+  return (
+    bawah.includes('tool') ||
+    bawah.includes('function calling') ||
+    bawah.includes('function_call') ||
+    bawah.includes('functiondeclaration')
+  );
+}
+
+function buatPesanRamahError(
+  kode: KodeErrorAi,
+  detailTersanitasi: string,
+): string {
+  switch (kode) {
+    case 'offline':
+      return 'Tidak dapat terhubung ke layanan AI. Fitur Pembersih Pintar membutuhkan koneksi internet, sedangkan fitur Cleandows lainnya tetap dapat digunakan secara offline.';
+    case 'belum-konfig':
+      return 'API key AI belum dikonfigurasi. Buka Pengaturan AI di atas untuk memasukkan API key Gemini, OpenAI, Groq, atau OpenRouter Anda.';
+    case 'auth':
+      return 'API key AI ditolak oleh provider (401/403). Periksa kembali API key Anda di Pengaturan AI.';
+    case 'rate-limit':
+      return 'Batas permintaan (rate limit / kuota) API AI tercapai. Tunggu sebentar lalu coba lagi.';
+    case 'model-invalid':
+      return 'Nama model AI tidak ditemukan atau tidak didukung pada endpoint ini. Periksa nama model di Pengaturan AI.';
+    case 'dibatalkan':
+      return 'Permintaan AI dibatalkan oleh pengguna.';
+    default: {
+      const ringkas = detailTersanitasi.replace(/\s+/g, ' ').trim();
+      if (!ringkas) {
+        return 'Terjadi gangguan saat menghubungi layanan AI.';
+      }
+      return ringkas.length > 300 ? `${ringkas.slice(0, 297)}...` : ringkas;
+    }
+  }
+}
+
+async function fetchJsonDenganTimeout(
+  url: string,
+  init: RequestInit,
+  timeoutMs: number,
+  fetchFn: typeof fetch,
+  signalInduk?: AbortSignal,
+): Promise<{ ok: boolean; status: number; teks: string }> {
+  const controllerGabungan = new AbortController();
+  const tanganiAbortInduk = () => controllerGabungan.abort();
+
+  if (signalInduk) {
+    if (signalInduk.aborted) {
+      controllerGabungan.abort();
+    } else {
+      signalInduk.addEventListener('abort', tanganiAbortInduk, { once: true });
+    }
+  }
+
+  const timerId = setTimeout(() => {
+    controllerGabungan.abort();
+  }, timeoutMs);
+
+  try {
+    const res = await fetchFn(url, {
+      ...init,
+      redirect: 'manual',
+      signal: controllerGabungan.signal,
+    });
+    if (res.status >= 300 && res.status < 400) {
+      throw new Error('Endpoint API melakukan pengalihan (redirect) yang diblokir demi keamanan.');
+    }
+    const teks = await res.text();
+    return {
+      ok: res.ok,
+      status: res.status,
+      teks,
+    };
+  } finally {
+    clearTimeout(timerId);
+    signalInduk?.removeEventListener('abort', tanganiAbortInduk);
+  }
+}
+
+function ekstrakJsonDariTeks(teks: string): RekomendasiMentahAi | null {
+  const bersih = teks.trim();
+  if (!bersih) {
+    return null;
+  }
+
+  const cocokBlok = /```(?:json)?\s*([\s\S]*?)\s*```/i.exec(bersih);
+  const kandidat = cocokBlok ? cocokBlok[1].trim() : bersih;
+  const awalObj = kandidat.indexOf('{');
+  const akhirObj = kandidat.lastIndexOf('}');
+  if (awalObj === -1 || akhirObj <= awalObj) {
+    return null;
+  }
+
+  try {
+    const parsed = JSON.parse(kandidat.slice(awalObj, akhirObj + 1)) as unknown;
+    if (typeof parsed === 'object' && parsed !== null && !Array.isArray(parsed)) {
+      return parsed as RekomendasiMentahAi;
+    }
+  } catch {
+    return null;
+  }
+  return null;
+}
+
+async function jalankanLoopGemini(opsi: {
+  konfig: KonfigAiInternal;
+  pesan: string;
+  riwayat: PesanRiwayatAi[];
+  konteks: KonteksSesiAi;
+  deps: AsistenAiDeps;
+  signal: AbortSignal;
+  onProgress?: (p: ProgressScan) => void;
+  pakaiTools: boolean;
+  konteksTambahanText?: string;
+}): Promise<{
+  teksAkhir: string;
+  perluFallbackTanpaTools?: boolean;
+  error?: { kode: KodeErrorAi; detail: string };
+}> {
+  const fetchFn = opsi.deps.fetchImpl ?? globalThis.fetch;
+  const timeoutMs = opsi.deps.timeoutRequestMs ?? TIMEOUT_REQUEST_DEFAULT_MS;
+  const url = `${BASE_URL_GEMINI}/v1beta/models/${encodeURIComponent(opsi.konfig.model)}:generateContent`;
+  const deklarasi = buatDeklarasiTools();
+
+  const contents: Array<Record<string, unknown>> = opsi.riwayat
+    .slice(-MAKS_RIWAYAT_PESAN)
+    .map((item) => ({
+      role: item.peran === 'asisten' ? 'model' : 'user',
+      parts: [{ text: item.teks }],
+    }));
+
+  const teksUserFinal = opsi.konteksTambahanText
+    ? `${opsi.pesan}\n\n[Konteks perangkat Cleandows terkini (format JSON)]:\n${opsi.konteksTambahanText}`
+    : opsi.pesan;
+
+  contents.push({
+    role: 'user',
+    parts: [{ text: teksUserFinal }],
+  });
+
+  let jumlahPanggilTool = 0;
+
+  for (let putaran = 0; putaran < (opsi.pakaiTools ? MAKS_PUTARAN_TOOL + 1 : 1); putaran += 1) {
+    if (opsi.signal.aborted) {
+      return { teksAkhir: '', error: { kode: 'dibatalkan', detail: '' } };
+    }
+
+    opsi.onProgress?.({
+      scope: 'ai',
+      tahap: 'ai-model',
+      labelAktif:
+        putaran === 0 ? 'Menghubungi AI Cleandows...' : 'Menyusun rekomendasi AI...',
+    });
+
+    const bodyPayload: Record<string, unknown> = {
+      systemInstruction: {
+        parts: [{ text: PROMPT_SISTEM_CLEANDOWS }],
+      },
+      contents,
+      generationConfig: {
+        temperature: 0.2,
+      },
+      ...(opsi.pakaiTools ? { tools: [{ functionDeclarations: deklarasi }] } : {}),
+    };
+
+    let res: { ok: boolean; status: number; teks: string };
+    try {
+      res = await fetchJsonDenganTimeout(
+        url,
+        {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            'x-goog-api-key': opsi.konfig.apiKey ?? '',
+          },
+          body: JSON.stringify(bodyPayload),
+        },
+        timeoutMs,
+        fetchFn,
+        opsi.signal,
+      );
+    } catch (err) {
+      const kode = klasifikasikanErrorFetch(err, opsi.signal);
+      return {
+        teksAkhir: '',
+        error: {
+          kode,
+          detail: sanitasiPesanErrorAi(
+            err instanceof Error ? err.message : String(err),
+            opsi.konfig.apiKey,
+          ),
+        },
+      };
+    }
+
+    if (!res.ok) {
+      if (opsi.pakaiTools && putaran === 0 && apakahErrorTidakDukungTools(res.status, res.teks)) {
+        return { teksAkhir: '', perluFallbackTanpaTools: true };
+      }
+      return {
+        teksAkhir: '',
+        error: {
+          kode: klasifikasikanHttpError(res.status, res.teks),
+          detail: sanitasiPesanErrorAi(res.teks, opsi.konfig.apiKey),
+        },
+      };
+    }
+
+    let json: Record<string, unknown>;
+    try {
+      json = JSON.parse(res.teks) as Record<string, unknown>;
+    } catch {
+      return {
+        teksAkhir: '',
+        error: { kode: 'gagal', detail: 'Respons dari API Gemini bukan JSON yang valid.' },
+      };
+    }
+
+    const candidates = Array.isArray(json.candidates) ? json.candidates : [];
+    const kandidatPertama = candidates[0] as Record<string, unknown> | undefined;
+    const content = kandidatPertama?.content as Record<string, unknown> | undefined;
+    const parts = Array.isArray(content?.parts) ? (content.parts as Array<Record<string, unknown>>) : [];
+
+    const functionCalls = parts.filter(
+      (part) => typeof part.functionCall === 'object' && part.functionCall !== null,
+    );
+    const teksBagian = parts
+      .map((part) => (typeof part.text === 'string' ? part.text : ''))
+      .filter(Boolean)
+      .join('\n')
+      .trim();
+
+    if (!opsi.pakaiTools || functionCalls.length === 0 || putaran >= MAKS_PUTARAN_TOOL) {
+      if (opsi.pakaiTools && functionCalls.length > 0 && putaran >= MAKS_PUTARAN_TOOL) {
+        for (const part of functionCalls) {
+          const call = part.functionCall as { name?: unknown; args?: unknown };
+          if (call.name === 'sajikan_rekomendasi_cleandows') {
+            const args =
+              typeof call.args === 'object' && call.args !== null && !Array.isArray(call.args)
+                ? (call.args as Record<string, unknown>)
+                : {};
+            await eksekusiToolLokal(
+              'sajikan_rekomendasi_cleandows',
+              args,
+              opsi.konteks,
+              opsi.deps,
+              opsi.signal,
+              opsi.onProgress,
+            ).catch(() => {});
+          }
+        }
+      }
+      return {
+        teksAkhir:
+          teksBagian ||
+          opsi.konteks.rekomendasiFinal?.teksJawaban ||
+          'Analisis selesai. Silakan tinjau rekomendasi di bawah ini.',
+      };
+    }
+
+    contents.push(content!);
+
+    const partResponsTool: Array<Record<string, unknown>> = [];
+    for (const part of functionCalls) {
+      if (jumlahPanggilTool >= MAKS_PANGGILAN_TOOL) {
+        partResponsTool.push({
+          functionResponse: {
+            name: String((part.functionCall as Record<string, unknown>).name ?? 'tool'),
+            response: { error: 'Batas jumlah pemanggilan tool per pesan telah tercapai.' },
+          },
+        });
+        continue;
+      }
+
+      const call = part.functionCall as { name?: unknown; args?: unknown };
+      const namaTool = typeof call.name === 'string' ? call.name : '';
+      const args =
+        typeof call.args === 'object' && call.args !== null && !Array.isArray(call.args)
+          ? (call.args as Record<string, unknown>)
+          : {};
+      jumlahPanggilTool += 1;
+
+      try {
+        const hasilTool = await eksekusiToolLokal(
+          namaTool,
+          args,
+          opsi.konteks,
+          opsi.deps,
+          opsi.signal,
+          opsi.onProgress,
+        );
+        partResponsTool.push({
+          functionResponse: {
+            name: namaTool,
+            response: { hasil: hasilTool },
+          },
+        });
+      } catch (err) {
+        partResponsTool.push({
+          functionResponse: {
+            name: namaTool,
+            response: {
+              error: sanitasiPesanErrorAi(
+                err instanceof Error ? err.message : String(err),
+                opsi.konfig.apiKey,
+              ),
+            },
+          },
+        });
+      }
+    }
+
+    contents.push({
+      role: 'user',
+      parts: partResponsTool,
+    });
+  }
+
+  return {
+    teksAkhir:
+      opsi.konteks.rekomendasiFinal?.teksJawaban ||
+      'Analisis selesai. Silakan tinjau rekomendasi di bawah ini.',
+  };
+}
+
+async function jalankanLoopOpenAiCompatible(opsi: {
+  konfig: KonfigAiInternal;
+  pesan: string;
+  riwayat: PesanRiwayatAi[];
+  konteks: KonteksSesiAi;
+  deps: AsistenAiDeps;
+  signal: AbortSignal;
+  onProgress?: (p: ProgressScan) => void;
+  pakaiTools: boolean;
+  konteksTambahanText?: string;
+}): Promise<{
+  teksAkhir: string;
+  perluFallbackTanpaTools?: boolean;
+  error?: { kode: KodeErrorAi; detail: string };
+}> {
+  const fetchFn = opsi.deps.fetchImpl ?? globalThis.fetch;
+  const timeoutMs = opsi.deps.timeoutRequestMs ?? TIMEOUT_REQUEST_DEFAULT_MS;
+  const url = `${opsi.konfig.baseUrl}/chat/completions`;
+  const tools = buatDeklarasiTools().map((def) => ({
+    type: 'function',
+    function: def,
+  }));
+
+  const messages: Array<Record<string, unknown>> = [
+    { role: 'system', content: PROMPT_SISTEM_CLEANDOWS },
+    ...opsi.riwayat.slice(-MAKS_RIWAYAT_PESAN).map((item) => ({
+      role: item.peran === 'asisten' ? 'assistant' : 'user',
+      content: item.teks,
+    })),
+    {
+      role: 'user',
+      content: opsi.konteksTambahanText
+        ? `${opsi.pesan}\n\n[Konteks perangkat Cleandows terkini (format JSON)]:\n${opsi.konteksTambahanText}`
+        : opsi.pesan,
+    },
+  ];
+
+  let jumlahPanggilTool = 0;
+
+  for (let putaran = 0; putaran < (opsi.pakaiTools ? MAKS_PUTARAN_TOOL + 1 : 1); putaran += 1) {
+    if (opsi.signal.aborted) {
+      return { teksAkhir: '', error: { kode: 'dibatalkan', detail: '' } };
+    }
+
+    opsi.onProgress?.({
+      scope: 'ai',
+      tahap: 'ai-model',
+      labelAktif:
+        putaran === 0 ? 'Menghubungi AI Cleandows...' : 'Menyusun rekomendasi AI...',
+    });
+
+    const bodyPayload: Record<string, unknown> = {
+      model: opsi.konfig.model,
+      messages,
+      temperature: 0.2,
+      ...(opsi.pakaiTools ? { tools, tool_choice: 'auto' } : {}),
+    };
+
+    let res: { ok: boolean; status: number; teks: string };
+    try {
+      res = await fetchJsonDenganTimeout(
+        url,
+        {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${opsi.konfig.apiKey ?? ''}`,
+          },
+          body: JSON.stringify(bodyPayload),
+        },
+        timeoutMs,
+        fetchFn,
+        opsi.signal,
+      );
+    } catch (err) {
+      const kode = klasifikasikanErrorFetch(err, opsi.signal);
+      return {
+        teksAkhir: '',
+        error: {
+          kode,
+          detail: sanitasiPesanErrorAi(
+            err instanceof Error ? err.message : String(err),
+            opsi.konfig.apiKey,
+          ),
+        },
+      };
+    }
+
+    if (!res.ok) {
+      if (opsi.pakaiTools && putaran === 0 && apakahErrorTidakDukungTools(res.status, res.teks)) {
+        return { teksAkhir: '', perluFallbackTanpaTools: true };
+      }
+      return {
+        teksAkhir: '',
+        error: {
+          kode: klasifikasikanHttpError(res.status, res.teks),
+          detail: sanitasiPesanErrorAi(res.teks, opsi.konfig.apiKey),
+        },
+      };
+    }
+
+    let json: Record<string, unknown>;
+    try {
+      json = JSON.parse(res.teks) as Record<string, unknown>;
+    } catch {
+      return {
+        teksAkhir: '',
+        error: { kode: 'gagal', detail: 'Respons dari API OpenAI-compatible bukan JSON yang valid.' },
+      };
+    }
+
+    const choices = Array.isArray(json.choices) ? json.choices : [];
+    const choicePertama = choices[0] as Record<string, unknown> | undefined;
+    const message = choicePertama?.message as Record<string, unknown> | undefined;
+    const toolCalls = Array.isArray(message?.tool_calls)
+      ? (message.tool_calls as Array<Record<string, unknown>>)
+      : [];
+    const teksContent = typeof message?.content === 'string' ? message.content.trim() : '';
+
+    if (!opsi.pakaiTools || toolCalls.length === 0 || putaran >= MAKS_PUTARAN_TOOL) {
+      if (opsi.pakaiTools && toolCalls.length > 0 && putaran >= MAKS_PUTARAN_TOOL) {
+        for (const call of toolCalls) {
+          const fnObj = (call.function ?? {}) as { name?: unknown; arguments?: unknown };
+          if (fnObj.name === 'sajikan_rekomendasi_cleandows') {
+            let args: Record<string, unknown> = {};
+            if (typeof fnObj.arguments === 'string' && fnObj.arguments.trim()) {
+              try {
+                const parsed = JSON.parse(fnObj.arguments) as unknown;
+                if (typeof parsed === 'object' && parsed !== null && !Array.isArray(parsed)) {
+                  args = parsed as Record<string, unknown>;
+                }
+              } catch {
+                args = {};
+              }
+            } else if (typeof fnObj.arguments === 'object' && fnObj.arguments !== null) {
+              args = fnObj.arguments as Record<string, unknown>;
+            }
+            await eksekusiToolLokal(
+              'sajikan_rekomendasi_cleandows',
+              args,
+              opsi.konteks,
+              opsi.deps,
+              opsi.signal,
+              opsi.onProgress,
+            ).catch(() => {});
+          }
+        }
+      }
+      return {
+        teksAkhir:
+          teksContent ||
+          opsi.konteks.rekomendasiFinal?.teksJawaban ||
+          'Analisis selesai. Silakan tinjau rekomendasi di bawah ini.',
+      };
+    }
+
+    messages.push(message!);
+
+    for (const call of toolCalls) {
+      const callId = typeof call.id === 'string' ? call.id : `call_${jumlahPanggilTool + 1}`;
+      const fnObj = (call.function ?? {}) as { name?: unknown; arguments?: unknown };
+      const namaTool = typeof fnObj.name === 'string' ? fnObj.name : '';
+
+      if (jumlahPanggilTool >= MAKS_PANGGILAN_TOOL) {
+        messages.push({
+          role: 'tool',
+          tool_call_id: callId,
+          content: JSON.stringify({ error: 'Batas jumlah pemanggilan tool tercapai.' }),
+        });
+        continue;
+      }
+
+      let args: Record<string, unknown> = {};
+      if (typeof fnObj.arguments === 'string' && fnObj.arguments.trim()) {
+        try {
+          const parsed = JSON.parse(fnObj.arguments) as unknown;
+          if (typeof parsed === 'object' && parsed !== null && !Array.isArray(parsed)) {
+            args = parsed as Record<string, unknown>;
+          }
+        } catch {
+          args = {};
+        }
+      } else if (typeof fnObj.arguments === 'object' && fnObj.arguments !== null) {
+        args = fnObj.arguments as Record<string, unknown>;
+      }
+
+      jumlahPanggilTool += 1;
+      try {
+        const hasilTool = await eksekusiToolLokal(
+          namaTool,
+          args,
+          opsi.konteks,
+          opsi.deps,
+          opsi.signal,
+          opsi.onProgress,
+        );
+        messages.push({
+          role: 'tool',
+          tool_call_id: callId,
+          content: JSON.stringify(hasilTool),
+        });
+      } catch (err) {
+        messages.push({
+          role: 'tool',
+          tool_call_id: callId,
+          content: JSON.stringify({
+            error: sanitasiPesanErrorAi(
+              err instanceof Error ? err.message : String(err),
+              opsi.konfig.apiKey,
+            ),
+          }),
+        });
+      }
+    }
+  }
+
+  return {
+    teksAkhir:
+      opsi.konteks.rekomendasiFinal?.teksJawaban ||
+      'Analisis selesai. Silakan tinjau rekomendasi di bawah ini.',
+  };
+}
+
+async function kumpulkanKonteksFallback(
+  pesan: string,
+  konteks: KonteksSesiAi,
+  deps: AsistenAiDeps,
+  signal: AbortSignal,
+  onProgress?: (p: ProgressScan) => void,
+): Promise<string> {
+  const bawah = pesan.toLowerCase();
+  const dataKonteks: Record<string, unknown> = {};
+
+  const mintaDrive = /\b([a-z]):[\\/]?|\bdrive\b|\bstorage\b|\bstruktur\b|\bfolder\b/i.test(
+    pesan,
+  );
+  if (mintaDrive && deps.daftarDriveLokal) {
+    dataKonteks.daftarDrive = await eksekusiToolLokal(
+      'daftar_drive_lokal',
+      {},
+      konteks,
+      deps,
+      signal,
+      onProgress,
+    ).catch(() => null);
+  }
+
+  const mintaCleaner =
+    /\b(sampah|bersih|cleaner|cache|temp|recycle|browser|npm|pip|gradle|penuh|hapus)\b/i.test(
+      bawah,
+    );
+  if (mintaCleaner && deps.pindaiSemuaSampah) {
+    dataKonteks.cleaner = await eksekusiToolLokal(
+      'pindai_sampah_cleaner',
+      {},
+      konteks,
+      deps,
+      signal,
+      onProgress,
+    ).catch(() => null);
+  }
+
+  const cocokDrive = /\b([a-zA-Z]):(?:\\|\/|\b)|\bdrive\s+([a-zA-Z])\b/i.exec(pesan);
+  const hurufDrive = cocokDrive ? cocokDrive[1] ?? cocokDrive[2] : undefined;
+  if (hurufDrive && deps.pindaiBiangKerokUmum) {
+    const root = `${hurufDrive.toUpperCase()}:\\`;
+    if (/\b(struktur|folder|rapi|rapih|tata)\b/i.test(bawah)) {
+      dataKonteks.strukturFolder = await eksekusiToolLokal(
+        'inspeksi_struktur_folder',
+        { targetPath: root, kedalamanMaks: 2 },
+        konteks,
+        deps,
+        signal,
+        onProgress,
+      ).catch(() => null);
+    } else {
+      dataKonteks.biangKerok = await eksekusiToolLokal(
+        'ringkasan_biang_kerok',
+        { driveRoot: root },
+        konteks,
+        deps,
+        signal,
+        onProgress,
+      ).catch(() => null);
+    }
+  }
+
+  if (/\b(ram|memori|memory|startup|lambat|berat|proses)\b/i.test(bawah)) {
+    dataKonteks.ramStartup = await eksekusiToolLokal(
+      'ringkasan_ram_startup',
+      {},
+      konteks,
+      deps,
+      signal,
+      onProgress,
+    ).catch(() => null);
+  }
+
+  dataKonteks.petunjukFormatJson =
+    'Balas sebagai JSON valid dengan properti opsional: { teksJawaban, rekomendasiCleaner, rekomendasiRecycleBin, saranStrukturFolder }.';
+  return JSON.stringify(dataKonteks);
+}
+
+export async function ujiKoneksiAi(
+  deps: AsistenAiDeps = {},
+  signal?: AbortSignal,
+): Promise<HasilUjiKoneksiAi> {
+  const konfig = deps.ambilKonfigInternal
+    ? await deps.ambilKonfigInternal()
+    : await ambilKonfigAiInternal();
+
+  if (!konfig.apiKey) {
+    return {
+      berhasil: false,
+      kodeError: 'belum-konfig',
+      pesan: buatPesanRamahError('belum-konfig', ''),
+    };
+  }
+
+  const fetchFn = deps.fetchImpl ?? globalThis.fetch;
+  const timeoutMs = Math.min(deps.timeoutRequestMs ?? TIMEOUT_REQUEST_DEFAULT_MS, 20_000);
+
+  try {
+    const res =
+      konfig.provider === 'gemini'
+        ? await fetchJsonDenganTimeout(
+            `${BASE_URL_GEMINI}/v1beta/models/${encodeURIComponent(konfig.model)}:generateContent`,
+            {
+              method: 'POST',
+              headers: {
+                'Content-Type': 'application/json',
+                'x-goog-api-key': konfig.apiKey,
+              },
+              body: JSON.stringify({
+                contents: [{ role: 'user', parts: [{ text: 'Balas dengan kata: OK' }] }],
+                generationConfig: { maxOutputTokens: 16, temperature: 0 },
+              }),
+            },
+            timeoutMs,
+            fetchFn,
+            signal,
+          )
+        : await fetchJsonDenganTimeout(
+            `${konfig.baseUrl}/chat/completions`,
+            {
+              method: 'POST',
+              headers: {
+                'Content-Type': 'application/json',
+                Authorization: `Bearer ${konfig.apiKey}`,
+              },
+              body: JSON.stringify({
+                model: konfig.model,
+                messages: [{ role: 'user', content: 'Balas dengan kata: OK' }],
+                max_tokens: 16,
+                temperature: 0,
+              }),
+            },
+            timeoutMs,
+            fetchFn,
+            signal,
+          );
+
+    if (!res.ok) {
+      const kode = klasifikasikanHttpError(res.status, res.teks);
+      return {
+        berhasil: false,
+        kodeError: kode,
+        pesan: buatPesanRamahError(kode, sanitasiPesanErrorAi(res.teks, konfig.apiKey)),
+      };
+    }
+
+    return {
+      berhasil: true,
+      pesan: `Koneksi berhasil ke ${konfig.provider === 'gemini' ? 'Google Gemini' : 'OpenAI-Compatible'} (${konfig.model}).`,
+    };
+  } catch (err) {
+    const kode = klasifikasikanErrorFetch(err, signal);
+    return {
+      berhasil: false,
+      kodeError: kode,
+      pesan: buatPesanRamahError(
+        kode,
+        sanitasiPesanErrorAi(err instanceof Error ? err.message : String(err), konfig.apiKey),
+      ),
+    };
+  }
+}
+
+export async function kirimPesanAsistenAi(
+  opsi: {
+    pesan: string;
+    riwayat: PesanRiwayatAi[];
+    signal?: AbortSignal;
+    onProgress?: (p: ProgressScan) => void;
+  },
+  deps: AsistenAiDeps = {},
+): Promise<HasilPesanAi> {
+  const konfig = deps.ambilKonfigInternal
+    ? await deps.ambilKonfigInternal()
+    : await ambilKonfigAiInternal();
+
+  if (!konfig.apiKey) {
+    return {
+      berhasil: false,
+      kodeError: 'belum-konfig',
+      teksJawaban: buatPesanRamahError('belum-konfig', ''),
+    };
+  }
+
+  const controllerLokal = new AbortController();
+  const tanganiAbortLuar = () => controllerLokal.abort();
+  if (opsi.signal) {
+    if (opsi.signal.aborted) {
+      controllerLokal.abort();
+    } else {
+      opsi.signal.addEventListener('abort', tanganiAbortLuar, { once: true });
+    }
+  }
+
+  const konteks: KonteksSesiAi = {
+    envPaths: deps.envPaths ?? ambilEnvPathsWindows(),
+    isAdmin: Boolean(deps.isAdmin),
+    kandidatById: new Map(),
+    kandidatByPathNorm: new Map(),
+    urutanKandidat: 0,
+    toolDipanggil: [],
+  };
+
+  try {
+    const runner =
+      konfig.provider === 'gemini' ? jalankanLoopGemini : jalankanLoopOpenAiCompatible;
+
+    let dipakaiFallback = false;
+    let hasilLoop = await runner({
+      konfig,
+      pesan: opsi.pesan,
+      riwayat: opsi.riwayat,
+      konteks,
+      deps,
+      signal: controllerLokal.signal,
+      onProgress: opsi.onProgress,
+      pakaiTools: true,
+    });
+
+    if (hasilLoop.perluFallbackTanpaTools && !controllerLokal.signal.aborted) {
+      dipakaiFallback = true;
+      const konteksTambahanText = await kumpulkanKonteksFallback(
+        opsi.pesan,
+        konteks,
+        deps,
+        controllerLokal.signal,
+        opsi.onProgress,
+      );
+      hasilLoop = await runner({
+        konfig,
+        pesan: opsi.pesan,
+        riwayat: opsi.riwayat,
+        konteks,
+        deps,
+        signal: controllerLokal.signal,
+        onProgress: opsi.onProgress,
+        pakaiTools: false,
+        konteksTambahanText,
+      });
+    }
+
+    if (hasilLoop.error) {
+      return {
+        berhasil: false,
+        kodeError: hasilLoop.error.kode,
+        teksJawaban: buatPesanRamahError(hasilLoop.error.kode, hasilLoop.error.detail),
+        ...(konteks.toolDipanggil.length > 0 ? { toolDipanggil: konteks.toolDipanggil } : {}),
+      };
+    }
+
+    let finalRekomendasi = konteks.rekomendasiFinal;
+    let teksJawaban = hasilLoop.teksAkhir;
+
+    // Jika model mengirim JSON terstruktur langsung dalam teks tanpa memanggil tool presentasi
+    if (!finalRekomendasi) {
+      const jsonDariTeks = ekstrakJsonDariTeks(teksJawaban);
+      if (jsonDariTeks) {
+        finalRekomendasi = await validasiDanPerkayaRekomendasi(jsonDariTeks, konteks);
+        if (finalRekomendasi.teksJawaban) {
+          teksJawaban = finalRekomendasi.teksJawaban;
+        }
+      }
+    }
+
+    return {
+      berhasil: true,
+      teksJawaban,
+      ...(finalRekomendasi?.rekomendasiCleaner
+        ? { rekomendasiCleaner: finalRekomendasi.rekomendasiCleaner }
+        : {}),
+      ...(finalRekomendasi?.rekomendasiRecycleBin
+        ? { rekomendasiRecycleBin: finalRekomendasi.rekomendasiRecycleBin }
+        : {}),
+      ...(finalRekomendasi?.saranStrukturFolder
+        ? { saranStrukturFolder: finalRekomendasi.saranStrukturFolder }
+        : {}),
+      ...(dipakaiFallback ? { dipakaiFallback: true } : {}),
+      ...(konteks.toolDipanggil.length > 0 ? { toolDipanggil: konteks.toolDipanggil } : {}),
+    };
+  } finally {
+    opsi.signal?.removeEventListener('abort', tanganiAbortLuar);
+  }
+}
