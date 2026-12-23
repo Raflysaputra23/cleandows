@@ -9,7 +9,6 @@ import {
   Code2,
   Cpu,
   Download,
-  FileSearch,
   FileWarning,
   FolderOpen,
   FolderSearch,

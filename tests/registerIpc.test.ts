@@ -6,6 +6,7 @@ import type {
   HasilDetektifStorage,
   HasilPesanAi,
   HasilRelaunchAdmin,
+  HasilScanVirus,
   InfoDrive,
   KategoriSampahId,
   ProgressScan,
@@ -100,6 +101,24 @@ function buatHarnessIpc(override?: Partial<IpcServices>) {
     })),
     daftarAplikasiStartup: vi.fn(async () => []),
     ubahStatusStartup: vi.fn(async () => ({ berhasil: true })),
+    virusStatus: vi.fn(async () => ({
+      bisaScan: true,
+      realTimeAktif: true,
+      umurDatabaseHari: 0,
+      databaseDiperbaruiPadaMs: null,
+      scanTerakhirPadaMs: null,
+      pengecualian: null,
+    })),
+    virusPerbarui: vi.fn(async () => ({ berhasil: true, pesan: 'OK' })),
+    virusPilihFolder: vi.fn(async () => 'D:\\Unduhan'),
+    virusScan: vi.fn(async (opsi) => ({
+      jenis: opsi.jenis,
+      status: 'bersih' as const,
+      pesan: 'OK',
+      durasiMs: 1,
+    })),
+    virusDaftarAncaman: vi.fn(async () => []),
+    virusTangani: vi.fn(async () => ({ berhasil: true, sisaAktif: 0, pesan: 'OK' })),
     aiAmbilKonfig: vi.fn(async () => ({
       provider: 'gemini' as const,
       model: 'gemini-2.5-flash',
@@ -138,10 +157,12 @@ function buatHarnessIpc(override?: Partial<IpcServices>) {
   return { handlers, deps, send, invoke };
 }
 
+const KONFIRMASI_ANCAMAN = [{ id: '2147519003', jalur: ['C:\\Uji\\eicar.com'] }];
+
 describe('registerIpc', () => {
-  it('mendaftarkan seluruh 17 channel allowlist dan mengembalikan status awal', async () => {
+  it('mendaftarkan seluruh 23 channel allowlist dan mengembalikan status awal', async () => {
     const { handlers, invoke } = buatHarnessIpc();
-    expect(handlers.size).toBe(17);
+    expect(handlers.size).toBe(23);
 
     const status = await invoke(CHANNEL_IPC.ambilStatusAwal);
     expect(status).toEqual({
@@ -881,5 +902,146 @@ describe('registerIpc', () => {
     await harnessCache.invoke(CHANNEL_IPC.aiKirimPesan, { pesan: 'Cek C ketiga', riwayat: [] });
 
     expect(cacheDitemukanSaatTanya).toEqual([true, false, false]);
+  });
+
+  it('virus:scan memvalidasi jenis dan mengambil folder hanya dari dialog proses utama', async () => {
+    const { deps, invoke } = buatHarnessIpc();
+    for (const jenis of [undefined, null, 1, 'semua', ['cepat'], 'D:\\Unduhan']) {
+      await expect(invoke(CHANNEL_IPC.virusScan, jenis)).rejects.toThrow('tidak valid');
+    }
+    expect(deps.virusScan).not.toHaveBeenCalled();
+
+    await invoke(CHANNEL_IPC.virusScan, 'folder', 'C:\\DariRenderer');
+    expect(deps.virusScan).toHaveBeenCalledWith({
+      jenis: 'folder',
+      targetFolder: 'D:\\Unduhan',
+      signal: expect.any(AbortSignal),
+    });
+  });
+
+  it('virus:scan mengembalikan null saat dialog ditutup dan menolak folder jaringan', async () => {
+    const pilihan = vi.fn<() => Promise<string | null>>().mockResolvedValueOnce(null);
+    pilihan.mockResolvedValueOnce('\\\\server\\bagi');
+    const { deps, invoke } = buatHarnessIpc({ virusPilihFolder: pilihan });
+    await expect(invoke(CHANNEL_IPC.virusScan, 'folder')).resolves.toBeNull();
+    await expect(invoke(CHANNEL_IPC.virusScan, 'folder')).rejects.toThrow();
+    expect(deps.virusScan).not.toHaveBeenCalled();
+    await expect(invoke(CHANNEL_IPC.virusScan, 'cepat')).resolves.toMatchObject({ status: 'bersih' });
+  });
+
+  it('scan virus dapat dibatalkan dan menolak operasi virus lain selama berjalan', async () => {
+    let signalScan: AbortSignal | undefined;
+    const { deps, invoke } = buatHarnessIpc({
+      cekStatusAdmin: vi.fn(async () => ({ isAdmin: true, username: 'PC\\Admin' })),
+      virusScan: vi.fn(
+        (opsi) =>
+          new Promise<HasilScanVirus>((resolve) => {
+            signalScan = opsi.signal;
+            opsi.signal?.addEventListener('abort', () =>
+              resolve({ jenis: opsi.jenis, status: 'dibatalkan', pesan: 'Batal', durasiMs: 1 }),
+            );
+          }),
+      ),
+    });
+    const janji = invoke(CHANNEL_IPC.virusScan, 'penuh');
+    await vi.waitFor(() => expect(signalScan).toBeDefined());
+
+    await expect(invoke(CHANNEL_IPC.virusScan, 'cepat')).rejects.toThrow('masih berjalan');
+    await expect(invoke(CHANNEL_IPC.virusPerbarui)).rejects.toThrow('masih berjalan');
+    await expect(invoke(CHANNEL_IPC.virusTangani, KONFIRMASI_ANCAMAN)).rejects.toThrow('masih berjalan');
+    await expect(invoke(CHANNEL_IPC.mintaModeAdmin)).resolves.toMatchObject({ status: 'gagal' });
+    expect(deps.mintaModeAdmin).not.toHaveBeenCalled();
+    expect(signalScan?.aborted).toBe(false);
+    await expect(invoke(CHANNEL_IPC.virusOperasi)).resolves.toEqual({
+      aktif: { jenis: 'scan', jenisScan: 'penuh', mulaiPadaMs: expect.any(Number) },
+      hasilTerakhir: null,
+    });
+
+    await invoke(CHANNEL_IPC.batalkanOperasi, 'virus');
+    await expect(janji).resolves.toMatchObject({ status: 'dibatalkan' });
+    await expect(invoke(CHANNEL_IPC.virusOperasi)).resolves.toMatchObject({
+      aktif: null,
+      hasilTerakhir: { status: 'dibatalkan' },
+    });
+    await invoke(CHANNEL_IPC.virusTangani, KONFIRMASI_ANCAMAN);
+    expect(deps.virusTangani).toHaveBeenCalledWith(KONFIRMASI_ANCAMAN);
+    await expect(invoke(CHANNEL_IPC.virusOperasi)).resolves.toEqual({ aktif: null, hasilTerakhir: null });
+    await expect(invoke(CHANNEL_IPC.mintaModeAdmin)).resolves.toMatchObject({ status: 'diluncurkan' });
+  });
+
+  it('scan dari asisten AI berbagi kunci, status, dan pembatalan dengan menu Pemindai Virus', async () => {
+    let selesai: (() => void) | undefined;
+    const virusScan = vi.fn(
+      (opsi: { jenis: 'cepat' | 'penuh' | 'folder'; signal?: AbortSignal }) =>
+        new Promise<HasilScanVirus>((resolve) => {
+          const akhiri = (status: HasilScanVirus['status']) => () =>
+            resolve({ jenis: opsi.jenis, status, pesan: '', durasiMs: 1 });
+          selesai = akhiri('bersih');
+          opsi.signal?.addEventListener('abort', akhiri('dibatalkan'));
+        }),
+    );
+    let mode: 'cepat' | 'penuh' = 'cepat';
+    const hasilAi: unknown[] = [];
+    const { invoke } = buatHarnessIpc({
+      virusScan,
+      aiKirimPesan: vi.fn(async (opsi) => {
+        if (mode === 'cepat') {
+          hasilAi.push(await opsi.virusScan('cepat', opsi.signal!));
+        } else {
+          opsi.virusMulaiScanPenuh();
+          expect(() => opsi.virusMulaiScanPenuh()).toThrow('masih berjalan');
+        }
+        return { berhasil: true, teksJawaban: 'OK' };
+      }),
+    });
+
+    const chat = invoke(CHANNEL_IPC.aiKirimPesan, { pesan: 'scan virus', riwayat: [] });
+    await vi.waitFor(() => expect(virusScan).toHaveBeenCalledTimes(1));
+    await expect(invoke(CHANNEL_IPC.virusScan, 'cepat')).rejects.toThrow('masih berjalan');
+    await invoke(CHANNEL_IPC.batalkanOperasi, 'ai');
+    await chat;
+    expect(hasilAi).toEqual([expect.objectContaining({ status: 'dibatalkan' })]);
+
+    // Scan penuh bertahan setelah percakapan selesai dan tidak ikut batal bersama chat
+    mode = 'penuh';
+    await invoke(CHANNEL_IPC.aiKirimPesan, { pesan: 'scan penuh virus', riwayat: [] });
+    await vi.waitFor(() => expect(virusScan).toHaveBeenCalledTimes(2));
+    await invoke(CHANNEL_IPC.batalkanOperasi, 'ai');
+    await expect(invoke(CHANNEL_IPC.virusOperasi)).resolves.toMatchObject({
+      aktif: { jenisScan: 'penuh' },
+    });
+    selesai?.();
+    await vi.waitFor(async () =>
+      expect(await invoke(CHANNEL_IPC.virusOperasi)).toMatchObject({
+        aktif: null,
+        hasilTerakhir: { jenis: 'penuh', status: 'bersih' },
+      }),
+    );
+  });
+
+  it('virus:tangani menolak daftar konfirmasi yang tidak sah', async () => {
+    const { deps, invoke } = buatHarnessIpc({
+      cekStatusAdmin: vi.fn(async () => ({ isAdmin: true, username: 'PC\\Admin' })),
+    });
+    for (const payload of [
+      undefined,
+      [],
+      'x',
+      [null],
+      [{ id: 1, jalur: [] }],
+      [{ id: 'abc', jalur: [] }],
+      [{ id: '1' }],
+      [{ id: '1', jalur: [2] }],
+      Array(1),
+    ]) {
+      await expect(invoke(CHANNEL_IPC.virusTangani, payload)).rejects.toThrow('konfirmasi');
+    }
+    expect(deps.virusTangani).not.toHaveBeenCalled();
+  });
+
+  it('virus:tangani ditolak tanpa Mode Admin', async () => {
+    const { deps, invoke } = buatHarnessIpc();
+    await expect(invoke(CHANNEL_IPC.virusTangani, KONFIRMASI_ANCAMAN)).rejects.toThrow('Mode Admin');
+    expect(deps.virusTangani).not.toHaveBeenCalled();
   });
 });

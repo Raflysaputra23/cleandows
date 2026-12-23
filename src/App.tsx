@@ -9,6 +9,7 @@ import {
   RefreshCw,
   Shield,
   ShieldAlert,
+  ShieldCheck,
   Sun,
   Trash2,
   X,
@@ -19,11 +20,14 @@ import logoCleandows from '@/assets/logo.png';
 import { HalamanCleaner } from '@/pages/HalamanCleaner';
 import { HalamanDetektifStorage } from '@/pages/HalamanDetektifStorage';
 import { HalamanPembersihPintar } from '@/pages/HalamanPembersihPintar';
+import { HalamanPemindaiVirus } from '@/pages/HalamanPemindaiVirus';
 import { HalamanRamStartup } from '@/pages/HalamanRamStartup';
 
-type TabAplikasi = 'cleaner' | 'detektif' | 'ram-startup' | 'ai';
+type TabAplikasi = 'cleaner' | 'detektif' | 'ram-startup' | 'virus' | 'ai';
 type TemaAplikasi = 'gelap' | 'terang';
 
+const PESAN_SCAN_VIRUS_BERJALAN =
+  'Scan virus masih berjalan. Batalkan atau tunggu selesai sebelum mengaktifkan Mode Admin.';
 const KUNCI_TEMA_STORAGE = 'cleandows:tema';
 
 function bacaTemaAwal(): TemaAplikasi {
@@ -42,6 +46,7 @@ export default function App() {
   const [sedangMuatAwal, setSedangMuatAwal] = useState(true);
   const [sedangMintaAdmin, setSedangMintaAdmin] = useState(false);
   const [pesanAdmin, setPesanAdmin] = useState<string | null>(null);
+  const [sedangScanVirus, setSedangScanVirus] = useState(false);
 
   useEffect(() => {
     document.documentElement.setAttribute('data-tema', tema);
@@ -68,8 +73,21 @@ export default function App() {
     void muatStatusAwal();
   }, [muatStatusAwal]);
 
+  const tanganiStatusScanVirus = useCallback((sedangScan: boolean) => {
+    setSedangScanVirus(sedangScan);
+    if (!sedangScan) {
+      setPesanAdmin((pesan) => (pesan === PESAN_SCAN_VIRUS_BERJALAN ? null : pesan));
+    }
+  }, []);
+
   const tanganiMintaModeAdmin = useCallback(async () => {
     if (sedangMintaAdmin) {
+      return;
+    }
+
+    // Mode Admin membuka ulang aplikasi sehingga scan yang berjalan akan terputus
+    if (sedangScanVirus) {
+      setPesanAdmin(PESAN_SCAN_VIRUS_BERJALAN);
       return;
     }
 
@@ -93,7 +111,7 @@ export default function App() {
     } finally {
       setSedangMintaAdmin(false);
     }
-  }, [sedangMintaAdmin]);
+  }, [sedangMintaAdmin, sedangScanVirus]);
 
   const isAdmin = statusAwal?.modeAdmin.isAdmin ?? false;
   const driveC = statusAwal?.driveC ?? null;
@@ -253,6 +271,19 @@ export default function App() {
 
             <button
               type="button"
+              onClick={() => setTabAktif('virus')}
+              className={`flex w-full cursor-pointer items-center gap-3 rounded-xl px-3.5 py-2.5 text-left text-sm font-medium transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-aksen-biru ${
+                tabAktif === 'virus'
+                  ? 'bg-aksen-biru text-white shadow-xs'
+                  : 'text-sekunder hover:bg-permukaan-2 hover:text-utama'
+              }`}
+            >
+              <ShieldCheck className="h-4 w-4 shrink-0" aria-hidden="true" />
+              Pemindai Virus
+            </button>
+
+            <button
+              type="button"
               onClick={() => setTabAktif('ai')}
               className={`flex w-full cursor-pointer items-center gap-3 rounded-xl px-3.5 py-2.5 text-left text-sm font-medium transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-aksen-biru ${
                 tabAktif === 'ai'
@@ -323,12 +354,22 @@ export default function App() {
             />
           </div>
 
+          <div className={tabAktif === 'virus' ? 'h-full' : 'hidden'}>
+            <HalamanPemindaiVirus
+              isAdmin={isAdmin}
+              aktif={tabAktif === 'virus'}
+              onMintaModeAdmin={() => void tanganiMintaModeAdmin()}
+              onUbahStatusScan={tanganiStatusScanVirus}
+            />
+          </div>
+
           <div className={tabAktif === 'ai' ? 'h-full' : 'hidden'}>
             <HalamanPembersihPintar
               isAdmin={isAdmin}
               aktif={tabAktif === 'ai'}
               onMintaModeAdmin={() => void tanganiMintaModeAdmin()}
               onSelesaiAksi={() => void muatStatusAwal()}
+              onBukaPemindaiVirus={() => setTabAktif('virus')}
             />
           </div>
         </main>

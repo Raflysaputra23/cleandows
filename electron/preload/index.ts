@@ -21,6 +21,12 @@ const cleandowsApi: CleandowsApi = {
   aiSimpanKonfig: (input) => ipcRenderer.invoke(CHANNEL_IPC.aiSimpanKonfig, input),
   aiUjiKoneksi: () => ipcRenderer.invoke(CHANNEL_IPC.aiUjiKoneksi),
   aiKirimPesan: (opsi) => ipcRenderer.invoke(CHANNEL_IPC.aiKirimPesan, opsi),
+  virusStatus: () => ipcRenderer.invoke(CHANNEL_IPC.virusStatus),
+  virusPerbarui: () => ipcRenderer.invoke(CHANNEL_IPC.virusPerbarui),
+  virusScan: (jenis) => ipcRenderer.invoke(CHANNEL_IPC.virusScan, jenis),
+  virusDaftarAncaman: () => ipcRenderer.invoke(CHANNEL_IPC.virusDaftarAncaman),
+  virusTangani: (dikonfirmasi) => ipcRenderer.invoke(CHANNEL_IPC.virusTangani, dikonfirmasi),
+  virusOperasi: () => ipcRenderer.invoke(CHANNEL_IPC.virusOperasi),
   onProgressScan: (callback) => {
     const listener = (_event: IpcRendererEvent, progress: ProgressScan) => {
       callback(progress);

@@ -7,20 +7,24 @@ import type {
   HasilDetektifStorage,
   HasilPesanAi,
   HasilScanKategori,
+  HasilScanVirus,
   HasilUjiKoneksiAi,
   InfoDrive,
   InfoRam,
+  ItemAncaman,
   ItemFolderUsulanAi,
   ItemRekomendasiCleanerAi,
   ItemRekomendasiRecycleBinAi,
   ItemStartup,
   KategoriSampahId,
+  KeadaanOperasiVirus,
   KodeErrorAi,
   NodeStorage,
   PesanRiwayatAi,
   ProgressScan,
   RingkasanScanSampah,
   SaranStrukturFolderAi,
+  StatusPerlindungan,
 } from '../../shared/types';
 import { formatByte } from '../../shared/formatUkuran';
 import {
@@ -106,10 +110,21 @@ const PROMPT_SISTEM_CLEANDOWS = [
   '2. Menganalisis kapasitas drive, folder AppData besar, dan file installer/arsip besar.',
   '3. Memberikan saran struktur folder yang rapi (sifatnya baca-saja; Anda tidak pernah memindahkan file).',
   '4. Menganalisis penggunaan RAM dan program Startup beserta cara penggunaan fitur Cleaner, Detektif Storage, RAM & Startup, dan Mode Admin di Cleandows.',
+  '5. Menjelaskan dan menjalankan fitur Pemindai Virus.',
+  '',
+  'Pengetahuan fitur Pemindai Virus:',
+  '- Menu "Pemindai Virus" memeriksa virus, malware, trojan, dan ransomware memakai Microsoft Defender bawaan Windows. Cleandows tidak punya mesin antivirus sendiri. Scan tetap jalan offline memakai database terakhir.',
+  '- Scan Cepat: lokasi yang paling sering dipakai malware, biasanya beberapa menit. Scan Penuh: drive internal, bisa berjam-jam. Pilih Folder: satu folder pilihan pengguna, cocok untuk Downloads atau flashdisk.',
+  '- Halamannya juga menampilkan status perlindungan real-time, umur database virus, tombol "Perbarui Database", tombol "Batalkan", dan riwayat ancaman Defender.',
+  '- Arti hasil: bersih = tidak ada ancaman terdeteksi pada area yang dipindai; ancaman-ditangani = ditemukan dan sudah tidak aktif; ancaman-aktif = perlu ditangani; perlu-diperiksa = pernah diizinkan, gagal ditangani, atau statusnya tidak jelas; dibatalkan = belum selesai; gagal = hasil tidak dapat dipastikan.',
+  '- Defender dapat mengarantina temuan secara otomatis. Ancaman aktif ditangani pengguna lewat tombol "Tangani Semua Ancaman Aktif" di menu Pemindai Virus dalam Mode Admin. Anda tidak bisa menghapus, mengarantina, mengizinkan, atau memulihkan ancaman.',
+  '- Batasan: lokasi yang dikecualikan di Windows Security tidak ikut dipindai, tidak ada pemindai yang mengenali semua malware, scan tidak dapat memulihkan file yang sudah dienkripsi ransomware, dan scan tidak tersedia bila Defender nonaktif karena antivirus lain.',
   '',
   'Aturan ketat:',
+  '- Panggil "jalankan_scan_virus" hanya bila pengguna meminta pemindaian virus. Bila jenisnya tidak disebut, pakai "cepat". Untuk pertanyaan status, riwayat, atau penjelasan, pakai "status_pemindai_virus" atau jawab langsung tanpa memindai.',
+  '- Sampaikan hasil scan persis sesuai status dari tool. JANGAN menyebut komputer aman atau bersih bila statusnya bukan "bersih", dan jangan pernah menjanjikan 100% bebas virus.',
   '- Jawab selalu dalam bahasa Indonesia yang ringkas, jelas, dan sopan.',
-  '- TOLAK dengan sopan pertanyaan yang berada di luar topik Cleandows / pembersihan & penataan komputer Windows (misalnya resep masakan, politik, koding proyek pribadi, PR sekolah, dll.).',
+  '- TOLAK dengan sopan pertanyaan yang berada di luar topik Cleandows / pembersihan, penataan & keamanan virus komputer Windows (misalnya resep masakan, politik, koding proyek pribadi, PR sekolah, dll.).',
   '- JANGAN pernah menebak nama kategori, ukuran file, atau path file yang tidak muncul di output alat (tool). Selalu panggil tool baca-saja yang relevan sebelum memberi rekomendasi.',
   '- Saat memberikan rekomendasi Cleaner, Recycle Bin, atau saran struktur folder, panggil tool "sajikan_rekomendasi_cleandows" agar UI menampilkan kartu interaktif. Pengguna tetap yang meninjau & mengonfirmasi eksekusi.',
   '- Jangan pernah menyarankan penghapusan file sistem inti Windows (hiberfil.sys, pagefile.sys, WinSxS), folder AppData secara langsung, dokumen pribadi, atau file kredensial.',
@@ -136,6 +151,12 @@ export interface AsistenAiDeps {
   ambilCachePohonDrive?: (driveRoot: string) => NodeStorage | undefined;
   ambilSnapshotRam?: () => Promise<{ infoRam: InfoRam; daftarGrup: GrupProsesRam[] }>;
   daftarAplikasiStartup?: (opsi: { isAdmin: boolean }) => Promise<ItemStartup[]>;
+  virusStatus?: () => Promise<StatusPerlindungan>;
+  virusDaftarAncaman?: () => Promise<ItemAncaman[]>;
+  virusKeadaan?: () => KeadaanOperasiVirus;
+  /** Menunggu scan selesai; null bila pengguna menutup dialog pemilihan folder. */
+  virusScan?: (jenis: 'cepat' | 'folder', signal: AbortSignal) => Promise<HasilScanVirus | null>;
+  virusMulaiScanPenuh?: () => void;
   timeoutRequestMs?: number;
   timeoutBiangKerokMs?: number;
 }
@@ -171,6 +192,10 @@ interface KonteksSesiAi {
   kandidatByPathNorm: Map<string, KandidatFileTercatat>;
   urutanKandidat: number;
   toolDipanggil: string[];
+  topikVirusDibahas: boolean;
+  sudahMintaScanVirus?: boolean;
+  hasilScanVirus?: HasilScanVirus;
+  scanVirusBerjalan?: boolean;
   rekomendasiFinal?: {
     teksJawaban?: string;
     rekomendasiCleaner?: ItemRekomendasiCleanerAi[];
@@ -757,6 +782,27 @@ function buatDeklarasiTools() {
       },
     },
     {
+      name: 'status_pemindai_virus',
+      description:
+        'Membaca status perlindungan Microsoft Defender, umur database virus, scan yang sedang berjalan, hasil scan terakhir, dan riwayat ancaman. Tidak menjalankan scan.',
+      parameters: {
+        type: 'object',
+        properties: {},
+      },
+    },
+    {
+      name: 'jalankan_scan_virus',
+      description:
+        'Menjalankan scan virus Microsoft Defender. Hanya panggil bila pengguna meminta pemindaian virus. "cepat" ditunggu sampai selesai, "folder" membuka dialog agar pengguna memilih folder, "penuh" berjalan di latar belakang karena bisa berjam-jam.',
+      parameters: {
+        type: 'object',
+        properties: {
+          jenis: { type: 'string', enum: ['cepat', 'penuh', 'folder'] },
+        },
+        required: ['jenis'],
+      },
+    },
+    {
       name: 'sajikan_rekomendasi_cleandows',
       description:
         'Menyajikan kartu rekomendasi terstruktur ke antarmuka Cleandows (daftar Cleaner, daftar file ke Recycle Bin berdasarkan fileId dari output tool, dan saran struktur folder baca-saja).',
@@ -1056,6 +1102,96 @@ export async function validasiDanPerkayaRekomendasi(
   return hasil;
 }
 
+const POLA_TOPIK_VIRUS =
+  /virus|malware|ransom|trojan|spyware|adware|worm|rootkit|keylogger|defender|terinfeksi|diretas|hack/i;
+
+function cekTopikVirusDibahas(pesan: string, riwayat: PesanRiwayatAi[]): boolean {
+  // Hanya tulisan pengguna yang dihitung agar model tidak bisa membuka izin scan sendiri
+  const terakhir = riwayat.filter((item) => item.peran === 'user').slice(-3);
+  return [pesan, ...terakhir.map((item) => item.teks)].some((teks) => POLA_TOPIK_VIRUS.test(teks));
+}
+
+// Lokasi dan nama file sengaja tidak dikirim ke penyedia AI
+async function ringkasAncamanUntukLlm(deps: AsistenAiDeps): Promise<unknown> {
+  if (!deps.virusDaftarAncaman) {
+    return null;
+  }
+  try {
+    const daftar = await deps.virusDaftarAncaman();
+    return {
+      total: daftar.length,
+      masihAktif: daftar.filter((item) => item.aktif).length,
+      daftar: daftar.slice(0, 20).map((item) => ({
+        nama: item.nama,
+        keparahan: item.keparahan,
+        kondisi: item.kondisi,
+        jumlahLokasi: item.jalur.length,
+      })),
+    };
+  } catch {
+    return { error: 'Riwayat ancaman tidak dapat dibaca.' };
+  }
+}
+
+function ringkasHasilScanUntukLlm(hasil: HasilScanVirus, envPaths: EnvPaths) {
+  return {
+    jenis: hasil.jenis,
+    status: hasil.status,
+    pesan: samarkanTeksUntukLlm(hasil.pesan, envPaths),
+    durasiDetik: Math.round(hasil.durasiMs / 1000),
+  };
+}
+
+async function jalankanToolScanVirus(
+  jenis: unknown,
+  konteks: KonteksSesiAi,
+  deps: AsistenAiDeps,
+  signal: AbortSignal,
+  onProgress?: (p: ProgressScan) => void,
+): Promise<unknown> {
+  if (jenis !== 'cepat' && jenis !== 'penuh' && jenis !== 'folder') {
+    throw new Error('Jenis scan virus harus "cepat", "penuh", atau "folder".');
+  }
+  if (!konteks.topikVirusDibahas) {
+    throw new Error('Scan ditolak karena pengguna tidak meminta pemindaian virus.');
+  }
+  if (konteks.sudahMintaScanVirus) {
+    throw new Error('Hanya satu scan virus yang boleh dijalankan per pesan.');
+  }
+  if (!deps.virusScan || !deps.virusMulaiScanPenuh) {
+    throw new Error('Layanan Pemindai Virus tidak tersedia.');
+  }
+  konteks.sudahMintaScanVirus = true;
+
+  if (jenis === 'penuh') {
+    deps.virusMulaiScanPenuh();
+    konteks.scanVirusBerjalan = true;
+    return {
+      dimulai: true,
+      catatan:
+        'Scan penuh berjalan di latar belakang dan belum ada hasilnya. Arahkan pengguna ke menu Pemindai Virus untuk memantau atau membatalkan. Menutup Cleandows menghentikan scan.',
+    };
+  }
+
+  onProgress?.({
+    scope: 'ai',
+    tahap: 'ai-tool',
+    labelAktif:
+      jenis === 'cepat'
+        ? 'Defender sedang menjalankan scan cepat. Biasanya beberapa menit...'
+        : 'Defender memindai folder pilihan Anda. Pilih foldernya bila dialog terbuka...',
+  });
+  const hasil = await deps.virusScan(jenis, signal);
+  if (!hasil) {
+    return { catatan: 'Pengguna menutup dialog pemilihan folder, jadi scan belum dijalankan.' };
+  }
+  konteks.hasilScanVirus = hasil;
+  return {
+    ...ringkasHasilScanUntukLlm(hasil, konteks.envPaths),
+    riwayatAncaman: await ringkasAncamanUntukLlm(deps),
+  };
+}
+
 async function eksekusiToolLokal(
   namaTool: string,
   args: Record<string, unknown>,
@@ -1285,6 +1421,43 @@ async function eksekusiToolLokal(
         bisaDiubah: s.bisaDiubah,
       })),
     };
+  }
+
+  if (namaTool === 'status_pemindai_virus') {
+    onProgress?.({
+      scope: 'ai',
+      tahap: 'ai-tool',
+      labelAktif: 'AI sedang memeriksa status Microsoft Defender...',
+    });
+    if (!deps.virusStatus) {
+      throw new Error('Layanan Pemindai Virus tidak tersedia.');
+    }
+    const [status, riwayatAncaman] = await Promise.all([
+      deps.virusStatus(),
+      ringkasAncamanUntukLlm(deps),
+    ]);
+    const keadaan = deps.virusKeadaan?.();
+    const { pengecualian, databaseDiperbaruiPadaMs, scanTerakhirPadaMs, ...statusUmum } = status;
+    const formatWaktu = (ms: number | null) =>
+      ms === null ? 'tidak diketahui' : new Date(ms).toLocaleString('id-ID');
+    return {
+      ...statusUmum,
+      databaseDiperbarui: formatWaktu(databaseDiperbaruiPadaMs),
+      scanTerakhir: formatWaktu(scanTerakhirPadaMs),
+      jumlahPengecualian: pengecualian?.length ?? 'hanya terlihat dalam Mode Admin',
+      isAdmin: konteks.isAdmin,
+      operasiBerjalan: keadaan?.aktif
+        ? { jenis: keadaan.aktif.jenis, jenisScan: keadaan.aktif.jenisScan }
+        : null,
+      hasilScanTerakhir: keadaan?.hasilTerakhir
+        ? ringkasHasilScanUntukLlm(keadaan.hasilTerakhir, konteks.envPaths)
+        : null,
+      riwayatAncaman,
+    };
+  }
+
+  if (namaTool === 'jalankan_scan_virus') {
+    return jalankanToolScanVirus(args.jenis, konteks, deps, signal, onProgress);
   }
 
   if (namaTool === 'sajikan_rekomendasi_cleandows') {
@@ -2296,6 +2469,45 @@ async function kumpulkanKonteksFallback(
     ).catch(() => null);
   }
 
+  if (!signal.aborted && POLA_TOPIK_VIRUS.test(pesan) && deps.virusStatus) {
+    // Tanpa tool calling, scan hanya dijalankan untuk perintah yang jelas, bukan pertanyaan
+    const perintahScan =
+      /\b(scan|pindai|pindaikan|periksa|cek)\b/i.test(bawah) &&
+      !/\b(apa|apakah|bagaimana|gimana|cara|jelaskan|kenapa|mengapa|fitur|riwayat|hasil|status|jangan|tidak usah|gak usah)\b/i.test(
+        bawah,
+      );
+    if (perintahScan) {
+      const jenis = /\bfolder\b/i.test(bawah)
+        ? 'folder'
+        : /\b(penuh|full|seluruh|semua)\b/i.test(bawah)
+          ? 'penuh'
+          : 'cepat';
+      dataKonteks.scanVirus = await eksekusiToolLokal(
+        'jalankan_scan_virus',
+        { jenis },
+        konteks,
+        deps,
+        signal,
+        onProgress,
+      ).catch((err: unknown) => ({
+        error: samarkanTeksUntukLlm(
+          err instanceof Error ? err.message : String(err),
+          konteks.envPaths,
+        ),
+      }));
+    }
+    if (!signal.aborted) {
+      dataKonteks.pemindaiVirus = await eksekusiToolLokal(
+        'status_pemindai_virus',
+        {},
+        konteks,
+        deps,
+        signal,
+        onProgress,
+      ).catch(() => null);
+    }
+  }
+
   dataKonteks.petunjukFormatJson =
     'Balas sebagai JSON valid dengan properti opsional: { teksJawaban, rekomendasiCleaner, rekomendasiRecycleBin, saranStrukturFolder }.';
   return JSON.stringify(dataKonteks);
@@ -2457,7 +2669,13 @@ export async function kirimPesanAsistenAi(
     kandidatByPathNorm: new Map(),
     urutanKandidat: 0,
     toolDipanggil: [],
+    topikVirusDibahas: cekTopikVirusDibahas(opsi.pesan, opsi.riwayat),
   };
+  // Hasil scan tetap disampaikan walau jawaban AI sesudahnya gagal atau dibatalkan
+  const bagianVirus = () => ({
+    ...(konteks.hasilScanVirus ? { hasilScanVirus: konteks.hasilScanVirus } : {}),
+    ...(konteks.scanVirusBerjalan ? { scanVirusBerjalan: true } : {}),
+  });
 
   try {
     const runner =
@@ -2502,6 +2720,7 @@ export async function kirimPesanAsistenAi(
         berhasil: false,
         kodeError: 'dibatalkan',
         teksJawaban: buatPesanRamahError('dibatalkan', ''),
+        ...bagianVirus(),
         ...(konteks.toolDipanggil.length > 0 ? { toolDipanggil: konteks.toolDipanggil } : {}),
       };
     }
@@ -2511,6 +2730,7 @@ export async function kirimPesanAsistenAi(
         berhasil: false,
         kodeError: hasilLoop.error.kode,
         teksJawaban: buatPesanRamahError(hasilLoop.error.kode, hasilLoop.error.detail),
+        ...bagianVirus(),
         ...(konteks.toolDipanggil.length > 0 ? { toolDipanggil: konteks.toolDipanggil } : {}),
       };
     }
@@ -2542,6 +2762,7 @@ export async function kirimPesanAsistenAi(
     return {
       berhasil: true,
       teksJawaban,
+      ...bagianVirus(),
       ...(finalRekomendasi?.rekomendasiCleaner
         ? { rekomendasiCleaner: finalRekomendasi.rekomendasiCleaner }
         : {}),

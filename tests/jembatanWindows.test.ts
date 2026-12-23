@@ -21,6 +21,13 @@ describe('jembatanWindows', () => {
     expect(hasilBase64).toBe(Buffer.from(hasilDecode, 'utf16le').toString('base64'));
   });
 
+  it('membatasi pencarian modul ke modul bawaan Windows sebelum perintah lain dijalankan', () => {
+    const hasilDecode = Buffer.from(encodePerintahPowershell('Get-MpThreat'), 'base64').toString(
+      'utf16le',
+    );
+    expect(hasilDecode.startsWith('$env:PSModulePath = "$PSHOME\\Modules";')).toBe(true);
+  });
+
   it('memanggil powershell.exe dengan -EncodedCommand tanpa interpolasi shell mentah', async () => {
     const skrip = "Get-ChildItem -LiteralPath 'D:\\Data Uji\\Folder Spasi\\测试' | ConvertTo-Json";
     const mockRunner = vi.fn<ExecFileRunner>().mockResolvedValue({

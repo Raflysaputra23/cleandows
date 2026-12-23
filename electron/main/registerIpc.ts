@@ -1,17 +1,25 @@
 import type {
   GrupProsesRam,
   HasilDetektifStorage,
+  HasilPerbaruiVirus,
   HasilPesanAi,
   HasilRelaunchAdmin,
+  HasilScanVirus,
+  HasilTanganiAncaman,
   HasilTutupAplikasi,
   HasilUjiKoneksiAi,
   InfoDrive,
   InfoRam,
   InputSimpanKonfigAi,
+  ItemAncaman,
   ItemStartup,
+  JenisScanVirus,
   KategoriSampahId,
+  KeadaanOperasiVirus,
   KonfigAiPublik,
+  KonfirmasiAncaman,
   NodeStorage,
+  OperasiVirusAktif,
   PesanRiwayatAi,
   ProgressScan,
   RingkasanBersihSampah,
@@ -19,6 +27,7 @@ import type {
   ScopeOperasi,
   StatusAwalAplikasi,
   StatusModeAdmin,
+  StatusPerlindungan,
   SumberStartup,
 } from '../../shared/types';
 import { CHANNEL_IPC } from '../../shared/channelIpc';
@@ -89,6 +98,16 @@ export interface IpcServices {
     aktif: boolean;
     isAdmin: boolean;
   }) => Promise<{ berhasil: boolean; alasan?: string }>;
+  virusStatus: () => Promise<StatusPerlindungan>;
+  virusPerbarui: (opsi: { signal?: AbortSignal }) => Promise<HasilPerbaruiVirus>;
+  virusPilihFolder: () => Promise<string | null>;
+  virusScan: (opsi: {
+    jenis: JenisScanVirus;
+    targetFolder?: string;
+    signal?: AbortSignal;
+  }) => Promise<HasilScanVirus>;
+  virusDaftarAncaman: () => Promise<ItemAncaman[]>;
+  virusTangani: (dikonfirmasi: KonfirmasiAncaman[]) => Promise<HasilTanganiAncaman>;
   aiAmbilKonfig: () => Promise<KonfigAiPublik>;
   aiSimpanKonfig: (input: InputSimpanKonfigAi) => Promise<KonfigAiPublik>;
   aiUjiKoneksi: (opsi?: { signal?: AbortSignal }) => Promise<HasilUjiKoneksiAi>;
@@ -99,6 +118,9 @@ export interface IpcServices {
     signal?: AbortSignal;
     onProgress?: (p: ProgressScan) => void;
     ambilCachePohonDrive: (driveRoot: string) => NodeStorage | undefined;
+    virusKeadaan: () => KeadaanOperasiVirus;
+    virusScan: (jenis: 'cepat' | 'folder', signal: AbortSignal) => Promise<HasilScanVirus | null>;
+    virusMulaiScanPenuh: () => void;
   }) => Promise<HasilPesanAi>;
 }
 
@@ -297,6 +319,31 @@ function validasiPayloadStartup(raw: unknown): {
   };
 }
 
+function validasiJenisScanVirus(raw: unknown): JenisScanVirus {
+  if (raw !== 'cepat' && raw !== 'penuh' && raw !== 'folder') {
+    throw new Error('Jenis scan virus tidak valid.');
+  }
+  return raw;
+}
+
+function validasiKonfirmasiAncaman(raw: unknown): KonfirmasiAncaman[] {
+  if (!Array.isArray(raw) || raw.length === 0) {
+    throw new Error('Daftar konfirmasi ancaman tidak boleh kosong.');
+  }
+  return Array.from(raw as unknown[], (item) => {
+    const data = (typeof item === 'object' && item !== null ? item : {}) as Record<string, unknown>;
+    if (
+      typeof data.id !== 'string' ||
+      !/^-?\d{1,20}$/.test(data.id) ||
+      !Array.isArray(data.jalur) ||
+      !Array.from(data.jalur as unknown[]).every((jalur) => typeof jalur === 'string')
+    ) {
+      throw new Error('Daftar konfirmasi ancaman tidak valid.');
+    }
+    return { id: data.id, jalur: [...(data.jalur as string[])] };
+  });
+}
+
 function validasiInputSimpanKonfigAi(raw: unknown): InputSimpanKonfigAi {
   if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) {
     throw new Error('Payload konfigurasi AI tidak valid.');
@@ -376,6 +423,8 @@ function validasiPayloadPesanAi(raw: unknown): {
   return { pesan: pesanBersih, riwayat };
 }
 
+const PESAN_OPERASI_VIRUS_BERJALAN =
+  'Operasi pemindai virus lain masih berjalan. Tunggu sampai selesai.';
 const TTL_CACHE_POHON_MS = 5 * 60 * 1000;
 
 export function daftarHandlerIpc(ipcMain: IpcMainLike, deps: IpcServices): void {
@@ -384,6 +433,8 @@ export function daftarHandlerIpc(ipcMain: IpcMainLike, deps: IpcServices): void 
   const cachePohonDrive = new Map<string, { node: NodeStorage; disimpanPadaMs: number }>();
   let cacheStatusAdmin: StatusModeAdmin | null = null;
   let janjiModeAdminAktif: Promise<HasilRelaunchAdmin> | null = null;
+  let operasiVirusAktif: OperasiVirusAktif | null = null;
+  let hasilScanVirusTerakhir: HasilScanVirus | null = null;
 
   const ambilCachePohonValid = (driveRoot: string): NodeStorage | undefined => {
     const kunci = driveRoot.trim().toLowerCase();
@@ -477,6 +528,13 @@ export function daftarHandlerIpc(ipcMain: IpcMainLike, deps: IpcServices): void 
     if (janjiModeAdminAktif) {
       return janjiModeAdminAktif;
     }
+    // Mode Admin membuka ulang aplikasi sehingga operasi virus akan terputus di tengah jalan
+    if (operasiVirusAktif) {
+      return {
+        status: 'gagal',
+        pesan: 'Pemindai virus masih bekerja. Batalkan atau tunggu selesai sebelum mengaktifkan Mode Admin.',
+      };
+    }
 
     janjiModeAdminAktif = (async () => {
       try {
@@ -503,7 +561,12 @@ export function daftarHandlerIpc(ipcMain: IpcMainLike, deps: IpcServices): void 
       }
       return;
     }
-    if (rawScope !== 'cleaner' && rawScope !== 'detektif' && rawScope !== 'ai') {
+    if (
+      rawScope !== 'cleaner' &&
+      rawScope !== 'detektif' &&
+      rawScope !== 'ai' &&
+      rawScope !== 'virus'
+    ) {
       throw new Error('Scope pembatalan operasi tidak valid.');
     }
     controllerPerScope.get(rawScope)?.abort();
@@ -665,6 +728,107 @@ export function daftarHandlerIpc(ipcMain: IpcMainLike, deps: IpcServices): void 
     },
   );
 
+  // Operasi virus kedua ditolak, bukan menggantikan yang lama, agar scan panjang tidak terputus
+  const jalankanOperasiVirus = async <T>(
+    operasi: OperasiVirusAktif,
+    tugas: () => Promise<T>,
+  ): Promise<T> => {
+    if (operasiVirusAktif) {
+      throw new Error(PESAN_OPERASI_VIRUS_BERJALAN);
+    }
+    operasiVirusAktif = operasi;
+    try {
+      return await tugas();
+    } finally {
+      operasiVirusAktif = null;
+    }
+  };
+
+  ipcMain.handle(CHANNEL_IPC.virusStatus, async (): Promise<StatusPerlindungan> => {
+    return deps.virusStatus();
+  });
+
+  // Dipakai halaman untuk memulihkan tampilan setelah jendela dimuat ulang
+  const ambilKeadaanVirus = (): KeadaanOperasiVirus => ({
+    aktif: operasiVirusAktif,
+    hasilTerakhir: hasilScanVirusTerakhir,
+  });
+  ipcMain.handle(CHANNEL_IPC.virusOperasi, async () => ambilKeadaanVirus());
+
+  ipcMain.handle(CHANNEL_IPC.virusDaftarAncaman, async (): Promise<ItemAncaman[]> => {
+    return deps.virusDaftarAncaman();
+  });
+
+  ipcMain.handle(CHANNEL_IPC.virusPerbarui, async (): Promise<HasilPerbaruiVirus> => {
+    return jalankanOperasiVirus({ jenis: 'perbarui', mulaiPadaMs: Date.now() }, () =>
+      deps.virusPerbarui({ signal: deps.signalAplikasi }),
+    );
+  });
+
+  // Dipakai menu Pemindai Virus dan asisten AI agar keduanya berbagi kunci dan status yang sama
+  const jalankanScanVirus = (
+    jenis: JenisScanVirus,
+    signalPeminta?: AbortSignal,
+  ): Promise<HasilScanVirus | null> => {
+    const operasi: OperasiVirusAktif = { jenis: 'scan', jenisScan: jenis, mulaiPadaMs: null };
+    return jalankanOperasiVirus(operasi, async () => {
+      hasilScanVirusTerakhir = null;
+      let targetFolder: string | undefined;
+      if (jenis === 'folder') {
+        const pilihan = await deps.virusPilihFolder();
+        if (pilihan === null) {
+          return null;
+        }
+        targetFolder = validasiPathAbsolutLokal(pilihan);
+      }
+      operasi.mulaiPadaMs = Date.now();
+      return jalankanDenganAbort('virus', async (controller) => {
+        const teruskanBatal = () => controller.abort();
+        if (signalPeminta?.aborted) {
+          teruskanBatal();
+        }
+        signalPeminta?.addEventListener('abort', teruskanBatal, { once: true });
+        try {
+          hasilScanVirusTerakhir = await deps.virusScan({
+            jenis,
+            ...(targetFolder ? { targetFolder } : {}),
+            signal: controller.signal,
+          });
+          return hasilScanVirusTerakhir;
+        } finally {
+          signalPeminta?.removeEventListener('abort', teruskanBatal);
+          // Defender dapat mengarantina file selama scan
+          cachePohonDrive.clear();
+        }
+      });
+    });
+  };
+
+  ipcMain.handle(
+    CHANNEL_IPC.virusScan,
+    async (_event, rawJenis): Promise<HasilScanVirus | null> =>
+      jalankanScanVirus(validasiJenisScanVirus(rawJenis)),
+  );
+
+  ipcMain.handle(
+    CHANNEL_IPC.virusTangani,
+    async (_event, rawKonfirmasi): Promise<HasilTanganiAncaman> => {
+      const dikonfirmasi = validasiKonfirmasiAncaman(rawKonfirmasi);
+      return jalankanOperasiVirus({ jenis: 'tangani', mulaiPadaMs: Date.now() }, async () => {
+        const statusAdmin = await ambilStatusAdmin();
+        if (!statusAdmin.isAdmin) {
+          throw new Error('Menangani ancaman membutuhkan Mode Admin.');
+        }
+        try {
+          return await deps.virusTangani(dikonfirmasi);
+        } finally {
+          hasilScanVirusTerakhir = null;
+          cachePohonDrive.clear();
+        }
+      });
+    },
+  );
+
   ipcMain.handle(CHANNEL_IPC.aiAmbilKonfig, async (): Promise<KonfigAiPublik> => {
     return deps.aiAmbilKonfig();
   });
@@ -698,6 +862,17 @@ export function daftarHandlerIpc(ipcMain: IpcMainLike, deps: IpcServices): void 
             }
           },
           ambilCachePohonDrive: (driveRoot) => ambilCachePohonValid(driveRoot),
+          virusKeadaan: ambilKeadaanVirus,
+          virusScan: (jenis, signal) => jalankanScanVirus(jenis, signal),
+          virusMulaiScanPenuh: () => {
+            if (operasiVirusAktif) {
+              throw new Error(PESAN_OPERASI_VIRUS_BERJALAN);
+            }
+            // Berjalan melewati umur percakapan; hasilnya dibaca lewat virus:operasi
+            void jalankanScanVirus('penuh').catch((err) => {
+              console.error('Scan penuh dari asisten AI gagal:', err);
+            });
+          },
         });
       });
     },

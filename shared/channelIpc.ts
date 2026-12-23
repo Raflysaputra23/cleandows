@@ -16,6 +16,12 @@ export const CHANNEL_IPC = {
   aiSimpanKonfig: 'ai:simpanKonfig',
   aiUjiKoneksi: 'ai:ujiKoneksi',
   aiKirimPesan: 'ai:kirimPesan',
+  virusStatus: 'virus:status',
+  virusPerbarui: 'virus:perbarui',
+  virusScan: 'virus:scan',
+  virusDaftarAncaman: 'virus:daftarAncaman',
+  virusTangani: 'virus:tangani',
+  virusOperasi: 'virus:operasi',
   progressScan: 'event:progressScan',
   progressBersih: 'event:progressBersih',
 } as const;

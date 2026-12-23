@@ -29,6 +29,7 @@ import { formatByte } from '@shared/formatUkuran';
 import type {
   HasilBersihKategori,
   HasilPesanAi,
+  HasilScanVirus,
   ItemRekomendasiCleanerAi,
   ItemRekomendasiRecycleBinAi,
   KategoriSampahId,
@@ -39,6 +40,7 @@ import type {
   RingkasanBersihSampah,
   SaranStrukturFolderAi,
 } from '@shared/types';
+import { KartuHasilScanVirus } from '@/components/KartuHasilScanVirus';
 import { KontenMarkdownAi } from '@/components/KontenMarkdownAi';
 import { ModalKonfirmasi } from '@/components/ModalKonfirmasi';
 
@@ -47,6 +49,7 @@ export interface HalamanPembersihPintarProps {
   aktif: boolean;
   onMintaModeAdmin: () => void;
   onSelesaiAksi: () => void;
+  onBukaPemindaiVirus: () => void;
 }
 
 type SubTabAi = 'chat' | 'konfigurasi';
@@ -70,6 +73,8 @@ interface PesanChatAi {
   saranStrukturFolder?: SaranStrukturFolderAi;
   dipakaiFallback?: boolean;
   toolDipanggil?: string[];
+  hasilScanVirus?: HasilScanVirus;
+  scanVirusBerjalan?: boolean;
   hasilBersih?: RingkasanBersihSampah;
   pathDipindahSet?: string[];
 }
@@ -126,6 +131,7 @@ const PERTANYAAN_CEPAT: string[] = [
   'Cari sampah yang aman dihapus',
   'Analisis drive yang kapasitasnya paling penuh sekarang',
   'Beri saran struktur folder yang rapi untuk Drive D:\\',
+  'Jalankan scan cepat virus di laptop saya',
   'Cek aplikasi RAM & Startup yang paling memberatkan laptop',
   'Jelaskan semua fitur yang tersedia di Cleandows',
 ];
@@ -136,6 +142,8 @@ const LABEL_TOOL_RAMAH: Record<string, string> = {
   ringkasan_biang_kerok: 'Detektif Storage',
   inspeksi_struktur_folder: 'Struktur Folder',
   ringkasan_ram_startup: 'RAM & Startup',
+  status_pemindai_virus: 'Status Defender',
+  jalankan_scan_virus: 'Pemindai Virus',
   sajikan_rekomendasi_cleandows: 'Rekomendasi Tervalidasi',
 };
 
@@ -173,10 +181,10 @@ function deteksiIdPreset(konfig: KonfigAiPublik): string {
 }
 
 export function HalamanPembersihPintar({
-  isAdmin,
   aktif,
   onMintaModeAdmin,
   onSelesaiAksi,
+  onBukaPemindaiVirus,
 }: HalamanPembersihPintarProps) {
   const [sedangOnline, setSedangOnline] = useState<boolean>(() =>
     typeof navigator !== 'undefined' ? navigator.onLine : true,
@@ -430,7 +438,7 @@ export function HalamanPembersihPintar({
           id: buatIdUnik('ai'),
           peran: 'asisten',
           adalahError: true,
-          teks: 'Perangkat sedang tidak terhubung ke internet. Fitur Pembersih Pintar membutuhkan koneksi internet, sedangkan fitur Cleaner, Detektif Storage, serta RAM & Startup tetap dapat dipakai 100% secara offline.',
+          teks: 'Perangkat sedang tidak terhubung ke internet. Fitur Pembersih Pintar membutuhkan koneksi internet, sedangkan fitur Cleaner, Detektif Storage, RAM & Startup, serta Pemindai Virus tetap dapat dipakai 100% secara offline.',
         },
       ]);
       setInputPesan('');
@@ -485,6 +493,8 @@ export function HalamanPembersihPintar({
             saranStrukturFolder: hasil.saranStrukturFolder,
             dipakaiFallback: hasil.dipakaiFallback,
             toolDipanggil: hasil.toolDipanggil,
+            hasilScanVirus: hasil.hasilScanVirus,
+            scanVirusBerjalan: hasil.scanVirusBerjalan,
           },
         ];
       });
@@ -984,7 +994,7 @@ export function HalamanPembersihPintar({
                     Asisten Pembersih Pintar Cleandows
                   </h2>
                   <p className="mt-1.5 max-w-lg text-xs leading-relaxed text-sekunder">
-                    Tanyakan seputar pembersihan sampah Windows, analisis kapasitas drive, saran merapikan struktur folder, serta RAM & Startup. AI hanya memilih dan merekomendasikan, penghapusan tetap menunggu konfirmasi Anda.
+                    Tanyakan seputar pembersihan sampah Windows, analisis kapasitas drive, saran merapikan struktur folder, RAM & Startup, atau minta scan virus. Penghapusan sampah tetap menunggu konfirmasi Anda. Defender dapat mengarantina virus secara otomatis.
                   </p>
 
                   <div className="mt-5 flex flex-wrap justify-center gap-2">
@@ -1071,6 +1081,36 @@ export function HalamanPembersihPintar({
                         </div>
                       )}
                     </div>
+
+                    {pesan.hasilScanVirus && (
+                      <KartuHasilScanVirus hasil={pesan.hasilScanVirus}>
+                        <button
+                          type="button"
+                          onClick={onBukaPemindaiVirus}
+                          className="mt-2.5 inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-garis bg-permukaan px-3 py-1.5 text-xs font-medium text-utama transition hover:bg-permukaan-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-aksen-biru"
+                        >
+                          Buka Pemindai Virus
+                          <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" />
+                        </button>
+                      </KartuHasilScanVirus>
+                    )}
+
+                    {pesan.scanVirusBerjalan && (
+                      <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-aksen-biru/35 bg-aksen-biru/10 p-4">
+                        <p className="text-xs leading-relaxed text-utama">
+                          Scan penuh dimulai di latar belakang. Pantau atau batalkan di menu Pemindai
+                          Virus.
+                        </p>
+                        <button
+                          type="button"
+                          onClick={onBukaPemindaiVirus}
+                          className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-garis bg-permukaan px-3 py-1.5 text-xs font-medium text-utama transition hover:bg-permukaan-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-aksen-biru"
+                        >
+                          Lihat Scan
+                          <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" />
+                        </button>
+                      </div>
+                    )}
 
                     {daftarCleaner.length > 0 && (
                       <div className="rounded-2xl border border-garis bg-permukaan p-4 shadow-xs">

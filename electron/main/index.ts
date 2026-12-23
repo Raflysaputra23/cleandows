@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { app, BrowserWindow, ipcMain } from 'electron';
+import { app, BrowserWindow, dialog, ipcMain, type OpenDialogOptions } from 'electron';
 import {
   bukaItemDiExplorer,
   daftarDriveLokal,
@@ -23,6 +23,13 @@ import {
   ubahStatusStartup,
 } from './monitorRamStartup';
 import { bersihkanKategoriTerpilih } from './pembersihSampah';
+import {
+  ambilDaftarAncaman,
+  ambilStatusPerlindungan,
+  perbaruiDatabaseVirus,
+  pindaiVirus,
+  tanganiAncamanAktif,
+} from './pemindaiVirus';
 import { daftarHandlerIpc } from './registerIpc';
 import { pindaiSemuaSampah } from './scannerSampah';
 
@@ -60,6 +67,18 @@ function ambilDevServerUrl(): string | undefined {
 
 function ambilSelfPids(): ReadonlySet<number> {
   return new Set([process.pid, ...app.getAppMetrics().map((metric) => metric.pid)]);
+}
+
+async function pilihFolderScanVirus(): Promise<string | null> {
+  const opsi: OpenDialogOptions = {
+    title: 'Pilih folder yang akan dipindai',
+    buttonLabel: 'Pindai Folder Ini',
+    properties: ['openDirectory', 'dontAddToRecent'],
+  };
+  const hasil = jendelaUtama
+    ? await dialog.showOpenDialog(jendelaUtama, opsi)
+    : await dialog.showOpenDialog(opsi);
+  return hasil.canceled ? null : (hasil.filePaths[0] ?? null);
 }
 
 function ambilPathIconAplikasi(): string | undefined {
@@ -197,6 +216,12 @@ if (!dapatLock) {
         tutupAplikasiAman: (opsi) => tutupAplikasiAman(opsi),
         daftarAplikasiStartup: (opsi) => daftarAplikasiStartup(opsi),
         ubahStatusStartup: (opsi) => ubahStatusStartup(opsi),
+        virusStatus: () => ambilStatusPerlindungan(),
+        virusPerbarui: (opsi) => perbaruiDatabaseVirus(opsi),
+        virusPilihFolder: () => pilihFolderScanVirus(),
+        virusScan: (opsi) => pindaiVirus(opsi),
+        virusDaftarAncaman: () => ambilDaftarAncaman(),
+        virusTangani: (dikonfirmasi) => tanganiAncamanAktif(dikonfirmasi),
         aiAmbilKonfig: () => ambilKonfigAiPublik(),
         aiSimpanKonfig: (input) => simpanKonfigAi(input),
         aiUjiKoneksi: (opsi) => ujiKoneksiAi({}, opsi?.signal),
@@ -217,6 +242,11 @@ if (!dapatLock) {
               ambilCachePohonDrive: opsi.ambilCachePohonDrive,
               ambilSnapshotRam: () => ambilSnapshotRam({ selfPids: ambilSelfPids() }),
               daftarAplikasiStartup: (opsiStartup) => daftarAplikasiStartup(opsiStartup),
+              virusStatus: () => ambilStatusPerlindungan(),
+              virusDaftarAncaman: () => ambilDaftarAncaman(),
+              virusKeadaan: opsi.virusKeadaan,
+              virusScan: opsi.virusScan,
+              virusMulaiScanPenuh: opsi.virusMulaiScanPenuh,
             },
           ),
       });

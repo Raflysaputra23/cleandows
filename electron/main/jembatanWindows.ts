@@ -30,7 +30,13 @@ const runnerBawaan: ExecFileRunner = async (file, args, options) => {
 };
 
 export function encodePerintahPowershell(script: string): string {
-  const skripUtf8 = `[Console]::OutputEncoding = [System.Text.Encoding]::UTF8;\n${script}`;
+  // Folder modul milik pengguna dicari lebih dulu secara bawaan, sehingga modul palsu di sana bisa
+  // menggantikan cmdlet Windows dan ikut berjalan sebagai admin. Batasi ke modul bawaan Windows.
+  const skripUtf8 = [
+    '$env:PSModulePath = "$PSHOME\\Modules";',
+    '[Console]::OutputEncoding = [System.Text.Encoding]::UTF8;',
+    script,
+  ].join('\n');
   return Buffer.from(skripUtf8, 'utf16le').toString('base64');
 }
 

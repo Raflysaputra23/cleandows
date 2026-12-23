@@ -190,7 +190,83 @@ export interface ItemStartup {
   bisaDiubah: boolean;
 }
 
-export type ScopeOperasi = 'cleaner' | 'detektif' | 'ai';
+export type ScopeOperasi = 'cleaner' | 'detektif' | 'ai' | 'virus';
+
+export type JenisScanVirus = 'cepat' | 'penuh' | 'folder';
+
+export interface StatusPerlindungan {
+  bisaScan: boolean;
+  alasan?: string;
+  realTimeAktif: boolean;
+  umurDatabaseHari: number | null;
+  databaseDiperbaruiPadaMs: number | null;
+  scanTerakhirPadaMs: number | null;
+  /** null jika daftar pengecualian tidak dapat dibaca (butuh Mode Admin). */
+  pengecualian: string[] | null;
+}
+
+export type KeparahanAncaman = 'rendah' | 'sedang' | 'tinggi' | 'parah' | 'tidak-diketahui';
+
+export type KondisiAncaman =
+  | 'aktif'
+  | 'dibersihkan'
+  | 'dikarantina'
+  | 'dihapus'
+  | 'diblokir'
+  | 'diizinkan'
+  | 'gagal'
+  | 'tidak-diketahui';
+
+export interface ItemAncaman {
+  id: string;
+  nama: string;
+  keparahan: KeparahanAncaman;
+  aktif: boolean;
+  kondisi: KondisiAncaman;
+  jalur: string[];
+  terdeteksiPadaMs: number | null;
+}
+
+/** Ancaman yang benar-benar dilihat pengguna saat mengonfirmasi penanganan. */
+export type KonfirmasiAncaman = Pick<ItemAncaman, 'id' | 'jalur'>;
+
+export interface HasilScanVirus {
+  jenis: JenisScanVirus;
+  status:
+    | 'bersih'
+    | 'ancaman-ditangani'
+    | 'ancaman-aktif'
+    | 'perlu-diperiksa'
+    | 'dibatalkan'
+    | 'gagal';
+  pesan: string;
+  durasiMs: number;
+  targetFolder?: string;
+}
+
+export interface HasilPerbaruiVirus {
+  berhasil: boolean;
+  pesan: string;
+}
+
+export interface HasilTanganiAncaman {
+  berhasil: boolean;
+  sisaAktif: number | null;
+  pesan: string;
+  perluKonfirmasiUlang?: boolean;
+}
+
+export interface OperasiVirusAktif {
+  jenis: 'scan' | 'perbarui' | 'tangani';
+  jenisScan?: JenisScanVirus;
+  /** null selama pengguna masih memilih folder. */
+  mulaiPadaMs: number | null;
+}
+
+export interface KeadaanOperasiVirus {
+  aktif: OperasiVirusAktif | null;
+  hasilTerakhir: HasilScanVirus | null;
+}
 
 export type ProviderAi = 'gemini' | 'openai-compatible';
 
@@ -271,6 +347,10 @@ export interface HasilPesanAi {
   saranStrukturFolder?: SaranStrukturFolderAi;
   dipakaiFallback?: boolean;
   toolDipanggil?: string[];
+  /** Hasil asli dari Defender, bukan tulisan model AI. */
+  hasilScanVirus?: HasilScanVirus;
+  /** Scan penuh dimulai di latar belakang dan dipantau di menu Pemindai Virus. */
+  scanVirusBerjalan?: boolean;
 }
 
 export interface HasilUjiKoneksiAi {
@@ -306,6 +386,13 @@ export interface CleandowsApi {
   aiSimpanKonfig(input: InputSimpanKonfigAi): Promise<KonfigAiPublik>;
   aiUjiKoneksi(): Promise<HasilUjiKoneksiAi>;
   aiKirimPesan(opsi: { pesan: string; riwayat: PesanRiwayatAi[] }): Promise<HasilPesanAi>;
+  virusStatus(): Promise<StatusPerlindungan>;
+  virusPerbarui(): Promise<HasilPerbaruiVirus>;
+  /** Mengembalikan null jika pengguna menutup dialog pemilihan folder. */
+  virusScan(jenis: JenisScanVirus): Promise<HasilScanVirus | null>;
+  virusDaftarAncaman(): Promise<ItemAncaman[]>;
+  virusTangani(dikonfirmasi: KonfirmasiAncaman[]): Promise<HasilTanganiAncaman>;
+  virusOperasi(): Promise<KeadaanOperasiVirus>;
   onProgressScan(callback: (progress: ProgressScan) => void): () => void;
   onProgressBersih(callback: (progress: ProgressScan) => void): () => void;
 }
