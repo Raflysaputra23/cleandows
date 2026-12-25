@@ -28,7 +28,7 @@ function ekstrakBase64Variabel(skrip: string, namaVariabel: string): string {
   return Buffer.from(cocok[1], 'base64').toString('utf8');
 }
 
-const DAFTAR_22_PROSES_KRITIS = [
+const DAFTAR_PROSES_KRITIS = [
   'system',
   'idle',
   'registry',
@@ -51,6 +51,23 @@ const DAFTAR_22_PROSES_KRITIS = [
   'fontdrvhost',
   'conhost',
   'ctfmon',
+  'sihost',
+  'shellhost',
+  'runtimebroker',
+  'applicationframehost',
+  'textinputhost',
+  'taskhostw',
+  'dllhost',
+  'backgroundtaskhost',
+  'useroobebroker',
+  'lockapp',
+  'logonui',
+  'userinit',
+  'consent',
+  'smartscreen',
+  'securityhealthsystray',
+  'defendersessionhelper',
+  'tabtip',
 ];
 
 describe('monitorRamStartup', () => {
@@ -110,11 +127,11 @@ describe('monitorRamStartup', () => {
     expect(snapshot.daftarGrup).toEqual([]);
   });
 
-  it('melindungi tepat 22 proses kritis case-insensitive, sessionId 0, PID <= 4, dan selfPids', () => {
-    expect(BLOCKLIST_PROSES_KRITIS.size).toBe(22);
+  it('melindungi tepat 39 proses kritis case-insensitive, sessionId 0, PID <= 4, dan selfPids', () => {
+    expect(BLOCKLIST_PROSES_KRITIS.size).toBe(39);
 
     const selfPids = new Set([7001, 7002]);
-    for (const nama of DAFTAR_22_PROSES_KRITIS) {
+    for (const nama of DAFTAR_PROSES_KRITIS) {
       expect(BLOCKLIST_PROSES_KRITIS.has(nama)).toBe(true);
       expect(apakahProsesDilindungi({ pid: 1200, nama: nama.toUpperCase(), sessionId: 1 }, selfPids)).toBe(true);
       expect(apakahProsesDilindungi({ pid: 1200, nama: `${nama}.exe`, sessionId: 1 }, selfPids)).toBe(true);
@@ -381,6 +398,70 @@ describe('monitorRamStartup', () => {
     expect(hasilMasihAktifPaksa.pesan).toContain('ditutup paksa');
   });
 
+  it('memakai working set privat per proses dan jatuh ke WorkingSet64 bila tidak tersedia', async () => {
+    const dasar = { ProcessName: 'chrome', SessionId: 1, MainWindowTitle: '' };
+    const mockRunner = vi.fn<ExecFileRunner>().mockResolvedValue({
+      stdout: JSON.stringify({
+        totalByte: 1000,
+        tersediaByte: 500,
+        proses: [
+          { ...dasar, Id: 10, WorkingSet64: 900, WorkingSetPrivate: 100 },
+          { ...dasar, Id: 11, WorkingSet64: 800, WorkingSetPrivate: 0 },
+          { ...dasar, Id: 12, WorkingSet64: 70, WorkingSetPrivate: null },
+        ],
+      }),
+      stderr: '',
+    });
+
+    const { daftarGrup } = await ambilSnapshotRam({ deps: { runner: mockRunner } });
+    expect(daftarGrup[0].totalMemoryByte).toBe(170);
+    expect(daftarGrup[0].prosesList.map((p) => p.memoryByte)).toEqual([100, 70, 0]);
+    // PID 0 dipakai bersama oleh Idle dan _Total, jadi tidak boleh ikut dipetakan
+    expect(decodeCommand(mockRunner.mock.calls[0][1])).toContain('WHERE IDProcess <> 0');
+  });
+
+  it('tidak melaporkan ditutup bila PID target mati tetapi aplikasi senama masih berjalan', async () => {
+    for (const mode of ['halus', 'paksa'] as const) {
+      const runner = vi.fn<ExecFileRunner>().mockResolvedValue({
+        stdout: JSON.stringify({ pengganti: true }),
+        stderr: '',
+      });
+      const hasil = await tutupAplikasiAman({
+        pids: [5001],
+        mode,
+        namaAplikasiDiharapkan: 'chrome',
+        selfPids: new Set([100]),
+        deps: { runner },
+      });
+      expect(hasil.status).toBe('masihAktif');
+      expect(runner).toHaveBeenCalledTimes(1);
+      expect(decodeCommand(runner.mock.calls[0][1])).not.toContain('Stop-Process');
+    }
+  });
+
+  it('memeriksa ulang proses senama setelah target tertutup pada kedua mode', async () => {
+    for (const mode of ['halus', 'paksa'] as const) {
+      const runner = vi
+        .fn<ExecFileRunner>()
+        .mockResolvedValueOnce({
+          stdout: JSON.stringify([{ Id: 5001, ProcessName: 'chrome', SessionId: 1 }]),
+          stderr: '',
+        })
+        .mockResolvedValueOnce({ stdout: 'ditutup', stderr: '' });
+      await tutupAplikasiAman({
+        pids: [5001],
+        mode,
+        namaAplikasiDiharapkan: 'Chrome.exe',
+        selfPids: new Set([100]),
+        deps: { runner },
+      });
+      const skrip = decodeCommand(runner.mock.calls[1][1]);
+      expect(ekstrakBase64Variabel(skrip, 'namaApp')).toBe('chrome');
+      expect(skrip).toContain('$selfIds = @(100)');
+      expect(skrip.lastIndexOf('Get-ProsesSenama')).toBeLessThan(skrip.lastIndexOf("'ditutup'"));
+    }
+  });
+
   it('mengembalikan gagal saat Stop-Process mode paksa melempar error', async () => {
     const runnerGagal = vi
       .fn<ExecFileRunner>()
@@ -507,6 +588,16 @@ describe('monitorRamStartup', () => {
 
     const adminList = await daftarAplikasiStartup({ isAdmin: true, deps: { runner: mockRunner } });
     expect(adminList.every((item) => item.bisaDiubah)).toBe(true);
+  });
+
+  it('membaca StartupApproved tanpa lewat keluaran if agar byte[] tidak terurai jadi Object[]', async () => {
+    const mockRunner = vi.fn<ExecFileRunner>().mockResolvedValue({ stdout: '[]', stderr: '' });
+    await daftarAplikasiStartup({ isAdmin: false, deps: { runner: mockRunner } });
+
+    const skrip = decodeCommand(mockRunner.mock.calls[0][1]);
+    expect(skrip).not.toMatch(/\$raw\s*=\s*if\b/);
+    expect(skrip).toContain('{ $raw = $approvedKey.GetValue($nama) }');
+    expect(skrip).toContain('{ $raw = $approvedKey.GetValue($file.Name) }');
   });
 
   it('menolak ubahStatusStartup untuk sumber HKLM saat bukan Admin tanpa memanggil runner', async () => {

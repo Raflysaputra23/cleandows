@@ -47,6 +47,24 @@ export const BLOCKLIST_PROSES_KRITIS: ReadonlySet<string> = new Set([
   'fontdrvhost',
   'conhost',
   'ctfmon',
+  // Komponen shell dan keamanan Windows yang berjalan di sesi pengguna
+  'sihost',
+  'shellhost',
+  'runtimebroker',
+  'applicationframehost',
+  'textinputhost',
+  'taskhostw',
+  'dllhost',
+  'backgroundtaskhost',
+  'useroobebroker',
+  'lockapp',
+  'logonui',
+  'userinit',
+  'consent',
+  'smartscreen',
+  'securityhealthsystray',
+  'defendersessionhelper',
+  'tabtip',
 ]);
 
 interface KonfigSumberStartup {
@@ -106,6 +124,7 @@ interface RawItemProsesPs {
   Id?: number | null;
   ProcessName?: string | null;
   WorkingSet64?: number | null;
+  WorkingSetPrivate?: number | null;
   SessionId?: number | null;
   MainWindowTitle?: string | null;
 }
@@ -220,7 +239,17 @@ export async function ambilSnapshotRam(opsi?: {
     '  $ramTotal = 0',
     '  $ramTersedia = 0',
     '}',
-    '$proses = @(Get-Process -ErrorAction SilentlyContinue | Select-Object Id, ProcessName, WorkingSet64, SessionId, MainWindowTitle)',
+    // WorkingSet64 memuat memori bersama yang terhitung berulang di tiap proses. Pakai working set
+    // privat (ukuran yang sama dengan Task Manager). PID 0 dilewati karena juga dipakai baris _Total.
+    '$privat = @{}',
+    'try {',
+    "  foreach ($i in @(Get-CimInstance -Query 'SELECT IDProcess, WorkingSetPrivate FROM Win32_PerfRawData_PerfProc_Process WHERE IDProcess <> 0' -ErrorAction Stop)) {",
+    '    $privat[[int]$i.IDProcess] = [int64]$i.WorkingSetPrivate',
+    '  }',
+    '} catch {',
+    '  $privat = @{}',
+    '}',
+    "$proses = @(Get-Process -ErrorAction SilentlyContinue | Select-Object Id, ProcessName, WorkingSet64, SessionId, MainWindowTitle, @{ Name = 'WorkingSetPrivate'; Expression = { $privat[[int]$_.Id] } })",
     '[PSCustomObject]@{',
     '  totalByte = $ramTotal',
     '  tersediaByte = $ramTersedia',
@@ -255,7 +284,7 @@ export async function ambilSnapshotRam(opsi?: {
     if (!Number.isInteger(pid) || pid < 0 || !nama) {
       continue;
     }
-    const memoryMentah = Number(item.WorkingSet64);
+    const memoryMentah = Number(item.WorkingSetPrivate ?? item.WorkingSet64);
     const sessionId = Number.isInteger(item.SessionId) ? Number(item.SessionId) : 0;
     const judulJendela =
       typeof item.MainWindowTitle === 'string' && item.MainWindowTitle.trim().length > 0
@@ -280,6 +309,37 @@ export async function ambilSnapshotRam(opsi?: {
 function bangunLiteralBlocklistPs(): string {
   const daftar = Array.from(BLOCKLIST_PROSES_KRITIS, (nama) => `'${nama}'`);
   return `@(${daftar.join(', ')})`;
+}
+
+// Aplikasi bisa membuat proses baru setelah daftar PID diambil. Beri jeda singkat agar proses anak
+// sempat ikut keluar, lalu tandai masih hidup bila proses senama tetap ada.
+function bangunBlokCekSenama(
+  nama: string | undefined,
+  selfPids: ReadonlySet<number>,
+): { definisi: string[]; tunggu: string[] } {
+  if (!nama) {
+    return { definisi: [], tunggu: [] };
+  }
+  return {
+    definisi: [
+      `$namaApp = ${ekspresiDecodeBase64Ps(nama)}`,
+      `$selfIds = @(${Array.from(selfPids).join(', ')})`,
+      'function Get-ProsesSenama {',
+      '  Get-Process -ErrorAction SilentlyContinue | Where-Object {',
+      "    $_.SessionId -ne 0 -and $selfIds -notcontains $_.Id -and ($_.ProcessName -replace '\\.exe$', '') -eq $namaApp",
+      '  }',
+      '}',
+    ],
+    tunggu: [
+      'if (-not $masihHidup) {',
+      '  $batasSenama = [DateTime]::UtcNow.AddMilliseconds(1500)',
+      '  while (@(Get-ProsesSenama).Count -gt 0) {',
+      '    if ([DateTime]::UtcNow -ge $batasSenama) { $masihHidup = $true; break }',
+      '    Start-Sleep -Milliseconds 150',
+      '  }',
+      '}',
+    ],
+  };
 }
 
 export async function tutupAplikasiAman(opsi: {
@@ -307,18 +367,38 @@ export async function tutupAplikasiAman(opsi: {
     };
   }
 
+  const namaDiharapkanNorm = opsi.namaAplikasiDiharapkan?.trim()
+    ? normalisasiNamaProses(opsi.namaAplikasiDiharapkan)
+    : undefined;
+  const cekSenama = bangunBlokCekSenama(namaDiharapkanNorm, selfPids);
+
   const skripCek = [
+    ...cekSenama.definisi,
     `$targetIds = @(${targetPids.join(', ')})`,
     '$proses = @(Get-Process -Id $targetIds -ErrorAction SilentlyContinue | Select-Object Id, ProcessName, SessionId)',
+    ...(namaDiharapkanNorm
+      ? [
+          'if ($proses.Count -eq 0) {',
+          '  $masihHidup = $false',
+          ...cekSenama.tunggu,
+          "  if ($masihHidup) { '{\"pengganti\":true}'; exit 0 }",
+          '}',
+        ]
+      : []),
     'ConvertTo-Json -InputObject $proses -Compress',
   ].join('\n');
 
   let prosesAktif: RawItemProsesPs[];
   try {
-    const hasilCek = await jalankanPowershellJson<RawItemProsesPs | RawItemProsesPs[] | null>(
-      skripCek,
-      { runner: opsi.deps?.runner },
-    );
+    const hasilCek = await jalankanPowershellJson<
+      RawItemProsesPs | RawItemProsesPs[] | { pengganti: true } | null
+    >(skripCek, { runner: opsi.deps?.runner });
+    if (hasilCek && 'pengganti' in hasilCek) {
+      return {
+        status: 'masihAktif',
+        pesan: 'Aplikasi masih berjalan dengan proses baru. Coba tutup sekali lagi.',
+      };
+    }
     prosesAktif = pastikanArray(hasilCek);
   } catch (err) {
     const pesanError = formatPesanErrorPowershell(err);
@@ -329,9 +409,6 @@ export async function tutupAplikasiAman(opsi: {
     return { status: 'ditutup', pesan: 'Aplikasi sudah tidak berjalan.' };
   }
 
-  const namaDiharapkanNorm = opsi.namaAplikasiDiharapkan?.trim()
-    ? normalisasiNamaProses(opsi.namaAplikasiDiharapkan)
-    : undefined;
   const entriHarapan: string[] = [];
   for (const item of prosesAktif) {
     const pid = Number(item.Id);
@@ -354,6 +431,7 @@ export async function tutupAplikasiAman(opsi: {
 
   // Cocokkan ulang semua target sebelum mengirim sinyal tutup agar PID reuse atau metadata null tidak lolos sebagian
   const blokValidasiAman = [
+    ...cekSenama.definisi,
     `$targetIds = @(${targetPids.join(', ')})`,
     `$namaHarapan = @{ ${entriHarapan.join('; ')} }`,
     `$blocklist = ${bangunLiteralBlocklistPs()}`,
@@ -410,6 +488,7 @@ export async function tutupAplikasiAman(opsi: {
           '    Start-Sleep -Milliseconds 150',
           '  } while ($true)',
           '}',
+          ...cekSenama.tunggu,
           "if ($masihHidup) { 'masihAktif' } else { 'ditutup' }",
         ].join('\n')
       : [
@@ -448,6 +527,7 @@ export async function tutupAplikasiAman(opsi: {
           '    Start-Sleep -Milliseconds 150',
           '  } while ($true)',
           '}',
+          ...cekSenama.tunggu,
           "if ($masihHidup) { 'masihAktif' } else { 'ditutup' }",
         ].join('\n');
 
@@ -546,7 +626,10 @@ export async function daftarAplikasiStartup(opsi: {
     '    foreach ($nama in $runKey.GetValueNames()) {',
     '      if ([string]::IsNullOrEmpty($nama)) { continue }',
     '      $perintah = [string]$runKey.GetValue($nama, "", [Microsoft.Win32.RegistryValueOptions]::DoNotExpandEnvironmentNames)',
-    '      $raw = if ($null -ne $approvedKey) { $approvedKey.GetValue($nama) } else { $null }',
+    // Jangan tulis `$raw = if (...) {...}`: keluaran if mengurai byte[] menjadi Object[], sehingga
+    // pemeriksaan tipe di bawah gagal dan semua entri nonaktif terbaca aktif.
+    '      $raw = $null',
+    '      if ($null -ne $approvedKey) { $raw = $approvedKey.GetValue($nama) }',
     '      $approvedBase64 = if ($raw -is [byte[]]) { [Convert]::ToBase64String($raw) } else { $null }',
     '      $hasil += [PSCustomObject]@{ sumber = $s.sumber; namaNilai = $nama; perintah = $perintah; approvedBase64 = $approvedBase64 }',
     '    }',
@@ -554,7 +637,8 @@ export async function daftarAplikasiStartup(opsi: {
     '    $files = @(Get-ChildItem -LiteralPath $s.pathSumber -File -ErrorAction SilentlyContinue)',
     '    foreach ($file in $files) {',
     "      if ($file.Name -ieq 'desktop.ini') { continue }",
-    '      $raw = if ($null -ne $approvedKey) { $approvedKey.GetValue($file.Name) } else { $null }',
+    '      $raw = $null',
+    '      if ($null -ne $approvedKey) { $raw = $approvedKey.GetValue($file.Name) }',
     '      $approvedBase64 = if ($raw -is [byte[]]) { [Convert]::ToBase64String($raw) } else { $null }',
     '      $hasil += [PSCustomObject]@{ sumber = $s.sumber; namaNilai = $file.Name; perintah = $file.FullName; approvedBase64 = $approvedBase64 }',
     '    }',

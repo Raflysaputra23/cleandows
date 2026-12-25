@@ -67,6 +67,7 @@ export function HalamanRamStartup({
   const [sedangMuatStartup, setSedangMuatStartup] = useState(false);
   const [sedangUbahStartupId, setSedangUbahStartupId] = useState<string | null>(null);
   const [pesanErrorStartup, setPesanErrorStartup] = useState<string | null>(null);
+  const [pesanStatusStartup, setPesanStatusStartup] = useState<string | null>(null);
 
   const kontainerGulirRef = useRef<HTMLDivElement | null>(null);
   const sedangFetchRamRef = useRef(false);
@@ -163,6 +164,7 @@ export function HalamanRamStartup({
     const urutanSaatIni = ++urutanFetchStartupRef.current;
     setSedangMuatStartup(true);
     setPesanErrorStartup(null);
+    setPesanStatusStartup(null);
     try {
       const items = await window.cleandowsApi.daftarStartup();
       if (urutanSaatIni !== urutanFetchStartupRef.current) {
@@ -211,7 +213,13 @@ export function HalamanRamStartup({
       return;
     }
 
-    const target = modalTutup;
+    // Daftar proses terus diperbarui selama dialog terbuka, jadi pakai PID terbaru aplikasi ini
+    const grupTerkini = daftarGrup.find(
+      (g) => g.namaAplikasi.toLowerCase() === modalTutup.namaAplikasi.toLowerCase(),
+    );
+    const target = grupTerkini
+      ? { ...modalTutup, pids: grupTerkini.prosesList.map((p) => p.pid) }
+      : modalTutup;
     setSedangMenutupApp(true);
     setPesanErrorTutupApp(null);
     setPesanStatusRam(null);
@@ -297,6 +305,7 @@ export function HalamanRamStartup({
     const statusBaru = !item.aktif;
     setSedangUbahStartupId(item.id);
     setPesanErrorStartup(null);
+    setPesanStatusStartup(null);
 
     try {
       const hasil = await window.cleandowsApi.ubahStatusStartup({
@@ -319,6 +328,11 @@ export function HalamanRamStartup({
         sebelumnya.map((entri) =>
           entri.id === item.id ? { ...entri, aktif: statusBaru } : entri,
         ),
+      );
+      setPesanStatusStartup(
+        statusBaru
+          ? `${item.nama} berhasil diaktifkan dan akan berjalan saat Anda masuk ke Windows berikutnya.`
+          : `${item.nama} berhasil dinonaktifkan dan tidak akan berjalan saat Anda masuk ke Windows berikutnya.`,
       );
     } catch (err) {
       setPesanErrorStartup(
@@ -662,12 +676,34 @@ export function HalamanRamStartup({
 
         {subTab === 'startup' && (
           <section className="space-y-3">
+            {/* Sticky agar hasil perubahan tetap terlihat saat daftar sudah digulir ke bawah */}
             {pesanErrorStartup && (
-              <div className="flex items-start gap-3 rounded-2xl border border-aksen-merah/30 bg-aksen-merah/10 p-4 text-sm text-aksen-merah">
-                <AlertCircle className="mt-0.5 h-5 w-5 shrink-0" />
-                <div>
-                  <p className="font-semibold">Kendala Pengaturan Startup</p>
-                  <p className="mt-0.5 text-xs leading-relaxed">{pesanErrorStartup}</p>
+              <div role="alert" className="sticky top-0 z-10 rounded-2xl bg-permukaan">
+                <div className="flex items-start gap-3 rounded-2xl border border-aksen-merah/30 bg-aksen-merah/10 p-4 text-sm text-aksen-merah">
+                  <AlertCircle className="mt-0.5 h-5 w-5 shrink-0" />
+                  <div>
+                    <p className="font-semibold">Kendala Pengaturan Startup</p>
+                    <p className="mt-0.5 text-xs leading-relaxed">{pesanErrorStartup}</p>
+                  </div>
+                </div>
+              </div>
+            )}
+
+            {pesanStatusStartup && (
+              <div role="status" className="sticky top-0 z-10 rounded-2xl bg-permukaan">
+                <div className="flex items-center justify-between gap-3 rounded-2xl border border-aksen-emerald/35 bg-aksen-emerald/10 px-4 py-3 text-xs font-medium text-aksen-emerald">
+                  <div className="flex items-center gap-3">
+                    <CheckCircle2 className="h-4 w-4 shrink-0" />
+                    <span>{pesanStatusStartup}</span>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setPesanStatusStartup(null)}
+                    aria-label="Tutup pesan status"
+                    className="shrink-0 cursor-pointer rounded-lg p-1 text-aksen-emerald/80 transition hover:bg-aksen-emerald/15 hover:text-aksen-emerald focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-aksen-emerald"
+                  >
+                    <X className="h-3.5 w-3.5" aria-hidden="true" />
+                  </button>
                 </div>
               </div>
             )}
